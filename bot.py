@@ -4,26 +4,22 @@ from flask import Flask
 import telebot
 from telebot import types
 
-# 1. Вставьте ваш токен от @BotFather внутри кавычек
 TOKEN = '9027176899:AAFENGMTAR1RJ2ACZ4CiwuGSc81vJB5mLu4'
-
-# 2. Ваш личный цифровой ID (владельца)
 OWNER_ID = 5267430956
-
-# 3. Вставьте сюда ID вашего админ-чата (обязательно со знаком минус, например -1001234567890)
 ADMIN_CHAT_ID = -1003924225569
+COMPLAINTS_TOPIC_ID = 214
 
 bot = telebot.TeleBot(TOKEN)
 app = Flask('')
 
-# Переменная состояния тех. работ (по умолчанию выключены)
 maintenance_mode = False
+admins_list = {OWNER_ID}
+waiting_for_admin_action = {}
 
 
-# Мини-сервер для хостинга Render
 @app.route('/')
 def home():
-  return 'Бот работает!'
+  return 'Система администрирования работает штатно.'
 
 
 def run_web():
@@ -31,92 +27,223 @@ def run_web():
   app.run(host='0.0.0.0', port=port)
 
 
-# Клавиатура управления для владельца в ЛС
-def owner_keyboard():
-  markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
+def get_admin_keyboard(user_id):
+  markup = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
   if maintenance_mode:
-    markup.add(types.KeyboardButton('🟢 Выключить тех. работы'))
+    btn_tech = types.KeyboardButton('🟢 Выключить тех. работы')
   else:
-    markup.add(types.KeyboardButton('🔴 Включить тех. работы'))
+    btn_tech = types.KeyboardButton('🔴 Включить тех. работы')
+
+  markup.add(btn_tech)
+
+  if user_id == OWNER_ID:
+    btn_add = types.KeyboardButton('➕ Выдать админку')
+    btn_del = types.KeyboardButton('➖ Снять админку')
+    btn_list = types.KeyboardButton('👥 Список админов')
+    markup.add(btn_add, btn_del, btn_list)
+
   return markup
 
 
-# Обработка команды /start
 @bot.message_handler(commands=['start'])
-def send_welcome(message):
-  # Если пишете вы (владелец) в ЛС — показываем кнопку управления
-  if message.chat.type == 'private' and message.from_user.id == OWNER_ID:
-    status = 'ВКЛЮЧЕНЫ 🔴' if maintenance_mode else 'ВЫКЛЮЧЕНЫ 🟢'
+def handle_start(message):
+  if message.chat.type != 'private':
+    return
+
+  user_id = message.from_user.id
+  waiting_for_admin_action.pop(user_id, None)
+
+  if user_id in admins_list:
+    role = '👑 Главный владелец' if user_id == OWNER_ID else '🛡 Администратор'
+    status = '🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'
+    text = (
+        f'<b>Панель управления системой</b>\n'
+        f'━━━━━━━━━━━━━━━━━━━━\n'
+        f'• Ваш статус: <b>{role}</b>\n'
+        f'• Технические работы: <b>{status}</b>\n'
+        f'━━━━━━━━━━━━━━━━━━━━\n'
+        f'<i>Используйте кнопки ниже для управления. Обычные сообщения в этот чат ботом игнорируются.</i>'
+    )
     bot.send_message(
-        OWNER_ID,
-        f'Панель владельца активна.\nСтатус тех. работ: <b>{status}</b>',
+        user_id,
+        text,
         parse_mode='HTML',
-        reply_markup=owner_keyboard(),
+        reply_markup=get_admin_keyboard(user_id),
     )
     return
 
-  # Если пишет игрок в ЛС
-  if message.chat.type == 'private':
-    if maintenance_mode:
-      bot.send_message(
-          message.chat.id,
-          '🛠 В боте сейчас проводятся технические работы. Пожалуйста,'
-          ' подождите немного!',
-      )
-    else:
-      bot.send_message(
-          message.chat.id,
-          'Привет! Напиши сюда своё сообщение, жалобу или анкету — оно сразу'
-          ' отправится администрации.',
-      )
-
-
-# Управление кнопкой тех. работ в ЛС от владельца
-@bot.message_handler(
-    chat_types=['private'], func=lambda m: m.from_user.id == OWNER_ID
-)
-def owner_controls(message):
-  global maintenance_mode
-  if message.text == '🔴 Включить тех. работы':
-    maintenance_mode = True
+  if maintenance_mode:
     bot.send_message(
-        OWNER_ID,
-        '🔴 <b>Технические работы ВКЛЮЧЕНЫ.</b>\nВсе команды и сообщения от'
-        ' игроков временно заблокированы.',
+        user_id,
+        '🛠 <b>Технические работы</b>\n'
+        '━━━━━━━━━━━━━━━━━━━━\n'
+        'В данный момент проводится плановое обслуживание системы.\n'
+        '<i>Пожалуйста, повторите попытку немного позже.</i>',
         parse_mode='HTML',
-        reply_markup=owner_keyboard(),
-    )
-  elif message.text == '🟢 Выключить тех. работы':
-    maintenance_mode = False
-    bot.send_message(
-        OWNER_ID,
-        '🟢 <b>Технические работы ВЫКЛЮЧЕНЫ.</b>\nБот снова принимает'
-        ' сообщения от игроков.',
-        parse_mode='HTML',
-        reply_markup=owner_keyboard(),
     )
   else:
     bot.send_message(
-        OWNER_ID,
-        'ℹ️ Используйте кнопку ниже для управления режимом тех. работ.\nА'
-        ' отвечать игрокам теперь нужно в <b>админ-чате</b> через свайп!',
+        user_id,
+        '✨ <b>Приёмная администрации</b>\n'
+        '━━━━━━━━━━━━━━━━━━━━\n'
+        'Здравствуйте! Отправьте сюда вашу жалобу или обращение.\n'
+        '<i>Сообщение будет мгновенно передано дежурному составу администрации.</i>',
         parse_mode='HTML',
-        reply_markup=owner_keyboard(),
     )
 
 
-# Приём сообщений от игроков в ЛС и пересылка в админ-чат
+@bot.message_handler(
+    chat_types=['private'],
+    func=lambda m: m.from_user.id in admins_list,
+    content_types=['text', 'photo', 'voice', 'sticker', 'video', 'document'],
+)
+def handle_admin_pm(message):
+  user_id = message.from_user.id
+  text = (message.text or '').strip()
+
+  if user_id == OWNER_ID and user_id in waiting_for_admin_action:
+    action = waiting_for_admin_action.pop(user_id)
+    if text.lower() == 'отмена':
+      bot.send_message(
+          OWNER_ID,
+          '❌ Действие отменено.',
+          reply_markup=get_admin_keyboard(OWNER_ID),
+      )
+      return
+
+    if not text.isdigit():
+      bot.send_message(
+          OWNER_ID,
+          '⚠️ <b>Некорректный формат</b>\n'
+          'ID должен состоять только из цифр (узнать можно через @userinfobot).\n'
+          '<i>Операция отменена.</i>',
+          parse_mode='HTML',
+          reply_markup=get_admin_keyboard(OWNER_ID),
+      )
+      return
+
+    target_id = int(text)
+    if action == 'add':
+      admins_list.add(target_id)
+      bot.send_message(
+          OWNER_ID,
+          f'✅ Пользователю с ID <code>{target_id}</code> <b>выданы права администратора</b>.\n'
+          f'Теперь при вводе /start у него откроется панель управления.',
+          parse_mode='HTML',
+          reply_markup=get_admin_keyboard(OWNER_ID),
+      )
+      try:
+        bot.send_message(
+            target_id,
+            '🛡 <b>Вам выданы права администратора!</b>\n'
+            '━━━━━━━━━━━━━━━━━━━━\n'
+            'Отправьте команду /start, чтобы открыть панель управления.',
+            parse_mode='HTML',
+        )
+      except Exception:
+        pass
+    elif action == 'del':
+      if target_id == OWNER_ID:
+        bot.send_message(
+            OWNER_ID,
+            '⚠️ Нельзя снять права с самого себя.',
+            reply_markup=get_admin_keyboard(OWNER_ID),
+        )
+      elif target_id in admins_list:
+        admins_list.remove(target_id)
+        bot.send_message(
+            OWNER_ID,
+            f'🗑 Пользователь с ID <code>{target_id}</code> <b>снят с поста администратора</b>.',
+            parse_mode='HTML',
+            reply_markup=get_admin_keyboard(OWNER_ID),
+        )
+      else:
+        bot.send_message(
+            OWNER_ID,
+            f'ℹ️ Пользователь с ID <code>{target_id}</code> не найден в списке.',
+            parse_mode='HTML',
+            reply_markup=get_admin_keyboard(OWNER_ID),
+        )
+    return
+
+  global maintenance_mode
+  if text == '🔴 Включить тех. работы':
+    maintenance_mode = True
+    bot.send_message(
+        user_id,
+        '🔴 <b>Режим технических работ АКТИВИРОВАН</b>\n'
+        'Приём обращений от игроков временно приостановлен.',
+        parse_mode='HTML',
+        reply_markup=get_admin_keyboard(user_id),
+    )
+    return
+
+  elif text == '🟢 Выключить тех. работы':
+    maintenance_mode = False
+    bot.send_message(
+        user_id,
+        '🟢 <b>Режим технических работ ОТКЛЮЧЁН</b>\n'
+        'Система работает в штатном режиме и принимает обращения.',
+        parse_mode='HTML',
+        reply_markup=get_admin_keyboard(user_id),
+    )
+    return
+
+  elif text == '➕ Выдать админку' and user_id == OWNER_ID:
+    waiting_for_admin_action[OWNER_ID] = 'add'
+    bot.send_message(
+        OWNER_ID,
+        '👤 <b>Выдача прав администратора</b>\n'
+        '━━━━━━━━━━━━━━━━━━━━\n'
+        'Отправьте цифровой <b>ID игрока</b> (узнать можно через @userinfobot).\n'
+        '<i>Для отмены напишите слово: отмена</i>',
+        parse_mode='HTML',
+        reply_markup=types.ReplyKeyboardRemove(),
+    )
+    return
+
+  elif text == '➖ Снять админку' and user_id == OWNER_ID:
+    waiting_for_admin_action[OWNER_ID] = 'del'
+    bot.send_message(
+        OWNER_ID,
+        '🗑 <b>Снятие прав администратора</b>\n'
+        '━━━━━━━━━━━━━━━━━━━━\n'
+        'Отправьте цифровой <b>ID админа</b>, которого нужно удалить.\n'
+        '<i>Для отмены напишите слово: отмена</i>',
+        parse_mode='HTML',
+        reply_markup=types.ReplyKeyboardRemove(),
+    )
+    return
+
+  elif text == '👥 Список админов' and user_id == OWNER_ID:
+    formatted_admins = '\n'.join([
+        f'• <code>{aid}</code>'
+        + (' <i>(Владелец)</i>' if aid == OWNER_ID else '')
+        for aid in admins_list
+    ])
+    bot.send_message(
+        OWNER_ID,
+        f'👥 <b>Действующий состав админов:</b>\n━━━━━━━━━━━━━━━━━━━━\n{formatted_admins}',
+        parse_mode='HTML',
+        reply_markup=get_admin_keyboard(OWNER_ID),
+    )
+    return
+
+  return
+
+
 @bot.message_handler(
     chat_types=['private'],
     content_types=['text', 'photo', 'voice', 'sticker', 'video', 'document'],
 )
-def player_to_admins(message):
-  # Если включены тех. работы — блокируем любое сообщение игрока
+def handle_player_pm(message):
   if maintenance_mode:
     bot.send_message(
         message.chat.id,
-        '🛠 В боте сейчас проводятся технические работы. Пожалуйста, подождите'
-        ' немного!',
+        '🛠 <b>Технические работы</b>\n'
+        '━━━━━━━━━━━━━━━━━━━━\n'
+        'Приём обращений временно приостановлен. Пожалуйста, подождите!',
+        parse_mode='HTML',
     )
     return
 
@@ -126,30 +253,53 @@ def player_to_admins(message):
       if message.from_user.username
       else 'без юзернейма'
   )
-  header = f'📩 <b>{sender_name}</b> ({username})\nID:{message.from_user.id}'
+  footer = (
+      f'━━━━━━━━━━━━━━━━━━━━\n'
+      f'👤 Отправитель: <b>{sender_name}</b> ({username})\n'
+      f'🆔 ID:{message.from_user.id}'
+  )
 
   if message.content_type == 'text':
-    bot.send_message(
-        ADMIN_CHAT_ID, f'{message.text}\n\n{header}', parse_mode='HTML'
+    formatted_msg = (
+        f'📨 <b>Новое обращение в приёмную</b>\n'
+        f'━━━━━━━━━━━━━━━━━━━━\n'
+        f'{message.text}\n\n'
+        f'{footer}'
     )
-  else:
-    bot.forward_message(ADMIN_CHAT_ID, message.chat.id, message.message_id)
     bot.send_message(
         ADMIN_CHAT_ID,
-        f'👆 Ответьте свайпом на это сообщение:\n{header}',
+        formatted_msg,
         parse_mode='HTML',
+        message_thread_id=COMPLAINTS_TOPIC_ID,
+    )
+  else:
+    bot.forward_message(
+        ADMIN_CHAT_ID,
+        message.chat.id,
+        message.message_id,
+        message_thread_id=COMPLAINTS_TOPIC_ID,
+    )
+    bot.send_message(
+        ADMIN_CHAT_ID,
+        f'📎 <b>Вложение к обращению выше</b> (ответьте свайпом на это окно):\n{footer}',
+        parse_mode='HTML',
+        message_thread_id=COMPLAINTS_TOPIC_ID,
     )
 
-  bot.send_message(message.chat.id, '✉️ Сообщение доставлено администрации!')
+  bot.send_message(
+      message.chat.id,
+      '✅ <b>Обращение зарегистрировано</b>\n'
+      '━━━━━━━━━━━━━━━━━━━━\n'
+      'Ваше сообщение передано администрации. Ожидайте ответа в этом диалоге.',
+      parse_mode='HTML',
+  )
 
 
-# Ответы админов из админ-чата игрокам по свайпу
 @bot.message_handler(
     func=lambda m: m.chat.id == ADMIN_CHAT_ID,
     content_types=['text', 'photo', 'voice', 'sticker', 'video', 'document'],
 )
-def admin_reply_to_player(message):
-  # Реагируем ТОЛЬКО если админ сделал свайп (Ответить) на сообщение бота
+def handle_admin_group(message):
   if (
       message.reply_to_message
       and message.reply_to_message.from_user.id == bot.get_me().id
@@ -161,9 +311,15 @@ def admin_reply_to_player(message):
       try:
         user_id = int(original_text.split('ID:')[-1].split()[0])
         bot.copy_message(user_id, message.chat.id, message.message_id)
-        bot.reply_to(message, '✅ Ответ отправлен игроку от имени бота.')
+        bot.reply_to(
+            message, '✉️ Ответ успешно доставлен игроку от имени бота.'
+        )
       except Exception as e:
-        bot.reply_to(message, f'❌ Не удалось отправить игроку: {e}')
+        bot.reply_to(
+            message,
+            f'❌ <b>Ошибка доставки:</b> <code>{e}</code>',
+            parse_mode='HTML',
+        )
 
 
 if __name__ == '__main__':
