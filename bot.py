@@ -50,8 +50,7 @@ def current_time():
 
 def message_time(message):
     return datetime.fromtimestamp(
-        message.date,
-        timezone.utc
+        message.date, timezone.utc
     ).astimezone(MOSCOW_TZ).strftime('%d.%m.%Y %H:%M')
 
 
@@ -64,11 +63,11 @@ def user_info(user):
 
 
 # =================================
-# СИСТЕМА ЛОГОВ
+# ЛОГИРОВАНИЕ
+# Только действия, жалобы и вопросы
 # =================================
 
 def write_log(category, actor=None, details=None, event_time=None):
-
     entry = {
         'category': category,
         'date': event_time or current_time(),
@@ -78,38 +77,10 @@ def write_log(category, actor=None, details=None, event_time=None):
 
     with log_lock:
         with open(LOGS_FILE, 'a', encoding='utf-8') as file:
-            file.write(
-                json.dumps(entry, ensure_ascii=False) + '\n'
-            )
-
-
-def log_player_message(message):
-
-    user = user_info(message.from_user)
-
-    content = (
-        message.text
-        or message.caption
-        or '[Сообщение без текста]'
-    )
-
-    details = {
-        'username': user['username'],
-        'content_type': message.content_type,
-        'message': content[:2000],
-        'message_id': message.message_id
-    }
-
-    write_log(
-        'player_message',
-        actor=user,
-        details=details,
-        event_time=message_time(message)
-    )
+            file.write(json.dumps(entry, ensure_ascii=False) + '\n')
 
 
 def log_admin_action(message, action, details=None):
-
     write_log(
         'admin_action',
         actor=user_info(message.from_user),
@@ -120,8 +91,7 @@ def log_admin_action(message, action, details=None):
     )
 
 
-def get_logs(category, limit=20, search_id=None):
-
+def get_logs(category=None, limit=30, search_id=None):
     if not os.path.exists(LOGS_FILE):
         return []
 
@@ -132,20 +102,19 @@ def get_logs(category, limit=20, search_id=None):
             lines = file.readlines()
 
     for line in reversed(lines):
-
         try:
             entry = json.loads(line)
         except json.JSONDecodeError:
             continue
 
-        if entry.get('category') != category:
+        if category and entry.get('category') != category:
             continue
 
         if search_id is not None:
-
             actor_id = entry.get('actor', {}).get('id')
+            target_id = entry.get('details', {}).get('target_id')
 
-            if actor_id != search_id:
+            if actor_id != search_id and target_id != search_id:
                 continue
 
         result.append(entry)
@@ -156,29 +125,22 @@ def get_logs(category, limit=20, search_id=None):
     return result
 
 
-def show_logs(user_id, category, search_id=None):
-
-    logs = get_logs(category, limit=20, search_id=search_id)
+def show_logs(user_id, category=None, search_id=None):
+    logs = get_logs(category, 30, search_id)
 
     if not logs:
         bot.send_message(user_id, '📭 Записей пока нет.')
         return
 
-    if category == 'admin_action':
-        heading = '📋 ЖУРНАЛ ДЕЙСТВИЙ АДМИНИСТРАЦИИ'
-    else:
-        heading = '📨 ЖУРНАЛ СООБЩЕНИЙ ИГРОКОВ'
-
     bot.send_message(
         user_id,
-        f'<b>{heading}</b>\n'
+        '<b>📋 ЖУРНАЛ АДМИНИСТРАЦИИ</b>\n'
         '━━━━━━━━━━━━━━━━━━━━\n'
-        f'Показано последних записей: {len(logs)}',
+        f'Количество записей: {len(logs)}',
         parse_mode='HTML'
     )
 
     for entry in logs:
-
         actor = entry.get('actor', {})
         details = entry.get('details', {})
 
@@ -187,56 +149,34 @@ def show_logs(user_id, category, search_id=None):
         username = html.escape(str(actor.get('username', 'Нет username')))
         date = html.escape(str(entry.get('date', 'Неизвестно')))
 
-        if category == 'admin_action':
+        cat = entry.get('category')
 
-            action = html.escape(str(details.get('action', 'Действие')))
-            extra = html.escape(
-                json.dumps(
-                    {
-                        k: v for k, v in details.items()
-                        if k != 'action'
-                    },
-                    ensure_ascii=False
-                )[:700]
-            )
+        if cat == 'admin_action':
+            heading = '⚙️ ДЕЙСТВИЕ АДМИНИСТРАЦИИ'
+            description = html.escape(str(details.get('action', 'Действие')))
 
-            output = (
-                '📋 <b>ДЕЙСТВИЕ</b>\n'
-                '━━━━━━━━━━━━━━━━━━━━\n'
-                f'👤 Кто: {name}\n'
-                f'🆔 ID: <code>{uid}</code>\n'
-                f'🔗 Username: @{username if username != "Нет username" else username}\n'
-                f'⚙️ Действие: {action}\n'
-                f'📌 Подробности: {extra}\n'
-                f'🕒 Время МСК: {date}'
-            )
+        elif cat == 'complaint':
+            heading = '📝 НОВАЯ ЖАЛОБА'
+            description = html.escape(str(details.get('message', 'Медиаобращение')))
+
+        elif cat == 'question':
+            heading = '❓ НОВЫЙ ВОПРОС'
+            description = html.escape(str(details.get('message', 'Медиаобращение')))
 
         else:
+            continue
 
-            content = html.escape(
-                str(details.get('message', ''))
-            )
-
-            content_type = html.escape(
-                str(details.get('content_type', 'unknown'))
-            )
-
-            output = (
-                '📨 <b>СООБЩЕНИЕ ИГРОКА</b>\n'
-                '━━━━━━━━━━━━━━━━━━━━\n'
-                f'👤 Игрок: {name}\n'
-                f'🆔 ID: <code>{uid}</code>\n'
-                f'🔗 Username: {username}\n'
-                f'💬 Тип: {content_type}\n'
-                f'📝 Текст: {content[:900]}\n'
-                f'🕒 Время МСК: {date}'
-            )
-
-        bot.send_message(
-            user_id,
-            output,
-            parse_mode='HTML'
+        output = (
+            f'<b>{heading}</b>\n'
+            '━━━━━━━━━━━━━━━━━━━━\n'
+            f'👤 Пользователь: {name}\n'
+            f'🆔 ID: <code>{uid}</code>\n'
+            f'🔗 Username: {username}\n'
+            f'📌 Содержание: {description[:1000]}\n'
+            f'🕒 Время МСК: {date}'
         )
+
+        bot.send_message(user_id, output, parse_mode='HTML')
 
 
 # =================================
@@ -244,7 +184,6 @@ def show_logs(user_id, category, search_id=None):
 # =================================
 
 def load_roles():
-
     global admins_list, chiefs_list
 
     try:
@@ -259,8 +198,6 @@ def load_roles():
     except (FileNotFoundError, json.JSONDecodeError):
         chiefs_list = set()
 
-    # Главный создатель, указанный в настройках,
-    # всегда сохраняет высшую роль.
     chiefs_list.add(OWNER_ID)
     admins_list.update(chiefs_list)
 
@@ -268,24 +205,13 @@ def load_roles():
 
 
 def save_roles():
-
     admins_list.update(chiefs_list)
 
     with open(ADMINS_FILE, 'w', encoding='utf-8') as file:
-        json.dump(
-            list(admins_list),
-            file,
-            ensure_ascii=False,
-            indent=4
-        )
+        json.dump(list(admins_list), file, ensure_ascii=False, indent=4)
 
     with open(CHIEFS_FILE, 'w', encoding='utf-8') as file:
-        json.dump(
-            list(chiefs_list),
-            file,
-            ensure_ascii=False,
-            indent=4
-        )
+        json.dump(list(chiefs_list), file, ensure_ascii=False, indent=4)
 
 
 load_roles()
@@ -293,6 +219,46 @@ load_roles()
 
 def is_chief(user_id):
     return user_id in chiefs_list
+
+
+# =================================
+# ВЕСЬ СТАФФ
+# =================================
+
+def get_staff_text():
+    if not admins_list:
+        return 'Пока нет сотрудников.'
+
+    result = []
+
+    for uid in sorted(admins_list):
+        if uid in chiefs_list:
+            role = '👑 Главный создатель'
+        else:
+            role = '🛡 Администратор'
+
+        result.append(
+            f'{role}\n🆔 ID: <code>{uid}</code>'
+        )
+
+    return '\n\n'.join(result)
+
+
+def show_staff(user_id, admin=False):
+    bot.send_message(
+        user_id,
+        '<b>👥 ВЕСЬ СТАФФ</b>\n'
+        '━━━━━━━━━━━━━━━━━━━━\n'
+        f'{get_staff_text()}\n'
+        '━━━━━━━━━━━━━━━━━━━━\n'
+        f'Всего сотрудников: {len(admins_list)}',
+        parse_mode='HTML',
+        reply_markup=(
+            get_admin_keyboard(user_id)
+            if admin
+            else get_player_keyboard()
+        )
+    )
 
 
 # =================================
@@ -314,49 +280,41 @@ def run_web():
 # =================================
 
 def get_admin_keyboard(user_id):
-
     markup = types.ReplyKeyboardMarkup(
         resize_keyboard=True,
         row_width=2
     )
 
     if maintenance_mode:
-        markup.add(
-            types.KeyboardButton('🟢 Выключить тех. работы')
-        )
+        markup.add(types.KeyboardButton('🟢 Выключить тех. работы'))
     else:
-        markup.add(
-            types.KeyboardButton('🔴 Включить тех. работы')
-        )
+        markup.add(types.KeyboardButton('🔴 Включить тех. работы'))
 
     markup.add(
         types.KeyboardButton('📋 Логи действий'),
-        types.KeyboardButton('📨 Логи игроков')
+        types.KeyboardButton('📨 Логи обращений')
     )
 
     markup.add(
-        types.KeyboardButton('🔎 Поиск по ID')
+        types.KeyboardButton('🔎 Поиск по ID'),
+        types.KeyboardButton('👥 Весь стафф')
     )
 
     if is_chief(user_id):
-
         markup.add(
             types.KeyboardButton('➕ Выдать админку'),
-            types.KeyboardButton('➖ Снять админку'),
-            types.KeyboardButton('👥 Список админов')
+            types.KeyboardButton('➖ Снять админку')
         )
 
         markup.add(
             types.KeyboardButton('👑 Выдать главного'),
-            types.KeyboardButton('👑 Снять главного'),
-            types.KeyboardButton('👑 Главные создатели')
+            types.KeyboardButton('👑 Снять главного')
         )
 
     return markup
 
 
 def get_player_keyboard():
-
     markup = types.ReplyKeyboardMarkup(
         resize_keyboard=True,
         row_width=2
@@ -367,19 +325,23 @@ def get_player_keyboard():
         types.KeyboardButton('❓ Задать вопрос')
     )
 
+    markup.add(
+        types.KeyboardButton('👥 Весь стафф')
+    )
+
     return markup
 
 
 def player_menu(user_id):
-
     bot.send_message(
         user_id,
         '✨ <b>Приёмная администрации</b>\n'
         '━━━━━━━━━━━━━━━━━━━━\n'
         'Выберите тип обращения:\n\n'
-        '📝 <b>Жалоба</b> — сообщить о нарушении или проблеме.\n'
-        '❓ <b>Вопрос</b> — задать вопрос администрации.\n\n'
-        'После выбора отправьте своё сообщение.',
+        '📝 <b>Жалоба</b> — сообщить о нарушении.\n'
+        '❓ <b>Вопрос</b> — задать вопрос администрации.\n'
+        '👥 <b>Весь стафф</b> — посмотреть сотрудников.\n\n'
+        'После выбора отправьте сообщение.',
         parse_mode='HTML',
         reply_markup=get_player_keyboard()
     )
@@ -391,7 +353,6 @@ def player_menu(user_id):
 
 @bot.message_handler(commands=['start'])
 def handle_start(message):
-
     if message.chat.type != 'private':
         return
 
@@ -401,18 +362,13 @@ def handle_start(message):
     waiting_for_player_action.pop(user_id, None)
 
     if user_id in admins_list:
-
         role = (
             '👑 Главный создатель'
             if is_chief(user_id)
             else '🛡 Администратор'
         )
 
-        status = (
-            '🔴 ВКЛЮЧЕНЫ'
-            if maintenance_mode
-            else '🟢 ВЫКЛЮЧЕНЫ'
-        )
+        status = '🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'
 
         bot.send_message(
             user_id,
@@ -427,18 +383,10 @@ def handle_start(message):
             reply_markup=get_admin_keyboard(user_id)
         )
 
-        write_log(
-            'admin_action',
-            actor=user_info(message.from_user),
-            details={'action': 'Открыл панель управления'},
-            event_time=message_time(message)
-        )
+        log_admin_action(message, 'Открыл панель управления')
         return
 
-    log_player_message(message)
-
     if maintenance_mode:
-
         bot.send_message(
             user_id,
             '🛠 <b>Технические работы</b>\n'
@@ -452,7 +400,7 @@ def handle_start(message):
 
 
 # =================================
-# УПРАВЛЕНИЕ АДМИНАМИ И СОЗДАТЕЛЯМИ
+# АДМИНСКАЯ ПАНЕЛЬ
 # =================================
 
 @bot.message_handler(
@@ -465,33 +413,19 @@ def handle_start(message):
     ]
 )
 def handle_admin_pm(message):
-
     global maintenance_mode
 
     user_id = message.from_user.id
     text = (message.text or '').strip()
 
-    if message.content_type == 'text':
-        log_admin_action(
-            message,
-            'Сообщение или команда в личном чате бота',
-            {'message': text[:500]}
-        )
-
     # =================================
-    # ОБРАБОТКА ВВОДА ID
+    # ОБРАБОТКА ОЖИДАЕМОГО ID
     # =================================
 
     if user_id in waiting_for_admin_action:
-
-        if not is_chief(user_id):
-            waiting_for_admin_action.pop(user_id, None)
-            return
-
         action = waiting_for_admin_action[user_id]
 
         if text.lower() == 'отмена':
-
             waiting_for_admin_action.pop(user_id, None)
 
             bot.send_message(
@@ -502,7 +436,6 @@ def handle_admin_pm(message):
             return
 
         if message.content_type != 'text' or not text.isdigit():
-
             bot.send_message(
                 user_id,
                 '⚠️ Отправьте цифровой Telegram ID.\n'
@@ -511,17 +444,27 @@ def handle_admin_pm(message):
             return
 
         target_id = int(text)
-
         waiting_for_admin_action.pop(user_id, None)
+
+        # ПОИСК ПО ID
+        if action == 'search':
+            show_logs(user_id, search_id=target_id)
+            bot.send_message(
+                user_id,
+                'Поиск завершён.',
+                reply_markup=get_admin_keyboard(user_id)
+            )
+            return
+
+        if not is_chief(user_id):
+            return
 
         # ВЫДАЧА АДМИНКИ
         if action == 'add':
-
             if target_id in admins_list:
-
                 bot.send_message(
                     user_id,
-                    'ℹ️ Пользователь уже имеет права администратора.',
+                    'ℹ️ Пользователь уже является администратором.',
                     reply_markup=get_admin_keyboard(user_id)
                 )
                 return
@@ -537,8 +480,7 @@ def handle_admin_pm(message):
 
             bot.send_message(
                 user_id,
-                f'✅ Пользователю <code>{target_id}</code> '
-                'выданы права администратора.',
+                f'✅ Пользователю <code>{target_id}</code> выдана админка.',
                 parse_mode='HTML',
                 reply_markup=get_admin_keyboard(user_id)
             )
@@ -546,68 +488,57 @@ def handle_admin_pm(message):
             try:
                 bot.send_message(
                     target_id,
-                    '🛡 <b>Вам выданы права администратора!</b>\n'
-                    'Отправьте /start для открытия панели.',
-                    parse_mode='HTML'
+                    '🛡 Вам выданы права администратора!\n'
+                    'Отправьте /start.'
                 )
             except Exception:
                 pass
 
         # СНЯТИЕ АДМИНКИ
         elif action == 'del':
-
             if target_id == OWNER_ID or target_id in chiefs_list:
-
                 bot.send_message(
                     user_id,
-                    '⚠️ Сначала необходимо снять роль главного создателя '
-                    '(кроме первоначального владельца).',
+                    '⚠️ Нельзя снять админку у главного создателя.',
                     reply_markup=get_admin_keyboard(user_id)
                 )
                 return
 
-            if target_id in admins_list:
-
-                admins_list.remove(target_id)
-                save_roles()
-
-                log_admin_action(
-                    message,
-                    'Снял права администратора',
-                    {'target_id': target_id}
-                )
-
-                bot.send_message(
-                    user_id,
-                    f'🗑 Администратор <code>{target_id}</code> удалён.',
-                    parse_mode='HTML',
-                    reply_markup=get_admin_keyboard(user_id)
-                )
-
-                try:
-                    bot.send_message(
-                        target_id,
-                        'Ваши права администратора сняты.'
-                    )
-                except Exception:
-                    pass
-
-            else:
-
+            if target_id not in admins_list:
                 bot.send_message(
                     user_id,
                     'ℹ️ Пользователь не найден.',
                     reply_markup=get_admin_keyboard(user_id)
                 )
+                return
 
-        # ВЫДАЧА РОЛИ ГЛАВНОГО
+            admins_list.remove(target_id)
+            save_roles()
+
+            log_admin_action(
+                message,
+                'Снял права администратора',
+                {'target_id': target_id}
+            )
+
+            bot.send_message(
+                user_id,
+                f'🗑 Администратор <code>{target_id}</code> удалён.',
+                parse_mode='HTML',
+                reply_markup=get_admin_keyboard(user_id)
+            )
+
+            try:
+                bot.send_message(target_id, 'Ваши права администратора сняты.')
+            except Exception:
+                pass
+
+        # ВЫДАЧА ГЛАВНОГО
         elif action == 'chief_add':
-
             if target_id in chiefs_list:
-
                 bot.send_message(
                     user_id,
-                    'ℹ️ Этот пользователь уже главный создатель.',
+                    'ℹ️ Уже является главным создателем.',
                     reply_markup=get_admin_keyboard(user_id)
                 )
                 return
@@ -618,14 +549,13 @@ def handle_admin_pm(message):
 
             log_admin_action(
                 message,
-                'Передал роль главного создателя',
+                'Выдал роль главного создателя',
                 {'target_id': target_id}
             )
 
             bot.send_message(
                 user_id,
-                f'👑 Пользователь <code>{target_id}</code> '
-                'теперь главный создатель!',
+                f'👑 Пользователь <code>{target_id}</code> теперь главный создатель.',
                 parse_mode='HTML',
                 reply_markup=get_admin_keyboard(user_id)
             )
@@ -633,18 +563,15 @@ def handle_admin_pm(message):
             try:
                 bot.send_message(
                     target_id,
-                    '👑 <b>Вам передана роль главного создателя!</b>\n'
-                    'Отправьте /start для открытия панели.',
-                    parse_mode='HTML'
+                    '👑 Вам выдана роль главного создателя!\n'
+                    'Отправьте /start.'
                 )
             except Exception:
                 pass
 
-        # СНЯТИЕ РОЛИ ГЛАВНОГО
+        # СНЯТИЕ ГЛАВНОГО
         elif action == 'chief_del':
-
             if target_id == OWNER_ID:
-
                 bot.send_message(
                     user_id,
                     '⚠️ Нельзя снять роль первоначального владельца.',
@@ -653,7 +580,6 @@ def handle_admin_pm(message):
                 return
 
             if target_id not in chiefs_list:
-
                 bot.send_message(
                     user_id,
                     'ℹ️ Пользователь не является главным создателем.',
@@ -662,7 +588,6 @@ def handle_admin_pm(message):
                 return
 
             if len(chiefs_list) <= 1:
-
                 bot.send_message(
                     user_id,
                     '⚠️ Нельзя удалить последнего главного создателя.',
@@ -681,9 +606,7 @@ def handle_admin_pm(message):
 
             bot.send_message(
                 user_id,
-                f'🛡 Роль главного создателя у '
-                f'<code>{target_id}</code> снята.\n'
-                'Права обычного администратора сохранены.',
+                f'🛡 Роль главного создателя у <code>{target_id}</code> снята.',
                 parse_mode='HTML',
                 reply_markup=get_admin_keyboard(user_id)
             )
@@ -692,7 +615,7 @@ def handle_admin_pm(message):
                 bot.send_message(
                     target_id,
                     'Ваша роль главного создателя снята. '
-                    'Вы остались обычным администратором.'
+                    'Вы остались администратором.'
                 )
             except Exception:
                 pass
@@ -704,65 +627,58 @@ def handle_admin_pm(message):
     # =================================
 
     if text == '🔴 Включить тех. работы':
-
         maintenance_mode = True
-
-        log_admin_action(
-            message,
-            'Включил технические работы'
-        )
+        log_admin_action(message, 'Включил технические работы')
 
         bot.send_message(
             user_id,
-            '🔴 <b>Технические работы активированы.</b>',
-            parse_mode='HTML',
+            '🔴 Технические работы активированы.',
             reply_markup=get_admin_keyboard(user_id)
         )
         return
 
     elif text == '🟢 Выключить тех. работы':
-
         maintenance_mode = False
-
-        log_admin_action(
-            message,
-            'Выключил технические работы'
-        )
+        log_admin_action(message, 'Выключил технические работы')
 
         bot.send_message(
             user_id,
-            '🟢 <b>Технические работы отключены.</b>',
-            parse_mode='HTML',
+            '🟢 Технические работы отключены.',
             reply_markup=get_admin_keyboard(user_id)
         )
         return
 
     # =================================
-    # ПРОСМОТР ЛОГОВ
+    # ЛОГИ
     # =================================
 
     elif text == '📋 Логи действий':
-
         show_logs(user_id, 'admin_action')
         return
 
-    elif text == '📨 Логи игроков':
-
-        show_logs(user_id, 'player_message')
+    elif text == '📨 Логи обращений':
+        show_logs(user_id)
         return
 
     # =================================
-    # ПОИСК ПО ID
+    # ВЕСЬ СТАФФ
+    # =================================
+
+    elif text == '👥 Весь стафф':
+        show_staff(user_id, admin=True)
+        return
+
+    # =================================
+    # ПОИСК
     # =================================
 
     elif text == '🔎 Поиск по ID':
-
         waiting_for_admin_action[user_id] = 'search'
 
         bot.send_message(
             user_id,
-            '🔎 Отправьте Telegram ID игрока.\n'
-            'Я покажу последние сообщения этого пользователя.\n'
+            '🔎 Отправьте Telegram ID.\n'
+            'Будут показаны обращения и действия, связанные с этим ID.\n'
             'Для отмены напишите: отмена',
             reply_markup=types.ReplyKeyboardRemove()
         )
@@ -773,113 +689,54 @@ def handle_admin_pm(message):
     # =================================
 
     elif text == '➕ Выдать админку' and is_chief(user_id):
-
         waiting_for_admin_action[user_id] = 'add'
 
         bot.send_message(
             user_id,
-            '🛡 <b>Выдача админки</b>\n'
-            'Отправьте Telegram ID.\n'
+            '🛡 Выдача админки.\nОтправьте Telegram ID.\n'
             'Для отмены: отмена',
-            parse_mode='HTML',
             reply_markup=types.ReplyKeyboardRemove()
         )
         return
 
     elif text == '➖ Снять админку' and is_chief(user_id):
-
         waiting_for_admin_action[user_id] = 'del'
 
         bot.send_message(
             user_id,
-            '🗑 <b>Снятие админки</b>\n'
-            'Отправьте Telegram ID.\n'
+            '🗑 Снятие админки.\nОтправьте Telegram ID.\n'
             'Для отмены: отмена',
-            parse_mode='HTML',
             reply_markup=types.ReplyKeyboardRemove()
         )
         return
 
-    elif text == '👥 Список админов' and is_chief(user_id):
-
-        formatted_admins = '\n'.join(
-            f'• <code>{aid}</code>'
-            + (' 👑 Главный создатель' if aid in chiefs_list else '')
-            for aid in sorted(admins_list)
-        )
-
-        bot.send_message(
-            user_id,
-            '<b>👥 СПИСОК АДМИНИСТРАТОРОВ</b>\n'
-            '━━━━━━━━━━━━━━━━━━━━\n'
-            f'{formatted_admins}',
-            parse_mode='HTML',
-            reply_markup=get_admin_keyboard(user_id)
-        )
-        return
-
-    # =================================
-    # УПРАВЛЕНИЕ ГЛАВНЫМИ СОЗДАТЕЛЯМИ
-    # =================================
-
     elif text == '👑 Выдать главного' and is_chief(user_id):
-
         waiting_for_admin_action[user_id] = 'chief_add'
 
         bot.send_message(
             user_id,
-            '👑 <b>ПЕРЕДАЧА РОЛИ ГЛАВНОГО СОЗДАТЕЛЯ</b>\n'
-            '━━━━━━━━━━━━━━━━━━━━\n'
-            'Отправьте Telegram ID пользователя.\n'
-            'Он получит полный доступ к управлению ботом.\n\n'
+            '👑 Передача роли главного создателя.\n'
+            'Отправьте Telegram ID.\n'
             'Для отмены: отмена',
-            parse_mode='HTML',
             reply_markup=types.ReplyKeyboardRemove()
         )
         return
 
     elif text == '👑 Снять главного' and is_chief(user_id):
-
         waiting_for_admin_action[user_id] = 'chief_del'
 
         bot.send_message(
             user_id,
-            '👑 <b>СНЯТИЕ РОЛИ ГЛАВНОГО СОЗДАТЕЛЯ</b>\n'
+            '👑 Снятие роли главного создателя.\n'
             'Отправьте Telegram ID.\n'
             'Для отмены: отмена',
-            parse_mode='HTML',
             reply_markup=types.ReplyKeyboardRemove()
         )
         return
 
-    elif text == '👑 Главные создатели' and is_chief(user_id):
-
-        formatted_chiefs = '\n'.join(
-            f'👑 <code>{cid}</code>'
-            for cid in sorted(chiefs_list)
-        )
-
-        bot.send_message(
-            user_id,
-            '<b>👑 ГЛАВНЫЕ СОЗДАТЕЛИ</b>\n'
-            '━━━━━━━━━━━━━━━━━━━━\n'
-            f'{formatted_chiefs}',
-            parse_mode='HTML',
-            reply_markup=get_admin_keyboard(user_id)
-        )
-        return
-
 
 # =================================
-# ОБРАБОТКА ПОИСКА ПО ID
-# =================================
-
-# Поиск обрабатывается отдельной проверкой перед обычной
-# обработкой административных команд.
-
-
-# =================================
-# ОБРАБОТКА ОБРАЩЕНИЙ ИГРОКОВ
+# ОБРАЩЕНИЯ ИГРОКОВ
 # =================================
 
 @bot.message_handler(
@@ -891,18 +748,12 @@ def handle_admin_pm(message):
     ]
 )
 def handle_player_pm(message):
-
     user_id = message.from_user.id
 
-    # Администраторы здесь не обрабатываются
     if user_id in admins_list:
         return
 
-    # Каждое входящее сообщение игрока записывается
-    log_player_message(message)
-
     if maintenance_mode:
-
         bot.send_message(
             user_id,
             '🛠 Приём обращений временно приостановлен.'
@@ -913,8 +764,11 @@ def handle_player_pm(message):
 
     if message.content_type == 'text':
 
-        if text == '📝 Подать жалобу':
+        if text == '👥 Весь стафф':
+            show_staff(user_id)
+            return
 
+        if text == '📝 Подать жалобу':
             waiting_for_player_action[user_id] = 'ЖАЛОБА'
 
             bot.send_message(
@@ -929,7 +783,6 @@ def handle_player_pm(message):
             return
 
         elif text == '❓ Задать вопрос':
-
             waiting_for_player_action[user_id] = 'ВОПРОС'
 
             bot.send_message(
@@ -942,16 +795,14 @@ def handle_player_pm(message):
             )
             return
 
-    if text == '/cancel':
-
-        waiting_for_player_action.pop(user_id, None)
-        player_menu(user_id)
-        return
+        if text == '/cancel':
+            waiting_for_player_action.pop(user_id, None)
+            player_menu(user_id)
+            return
 
     category = waiting_for_player_action.get(user_id)
 
     if not category:
-
         bot.send_message(
             user_id,
             'Сначала выберите тип обращения в панели ниже.',
@@ -961,9 +812,7 @@ def handle_player_pm(message):
 
     waiting_for_player_action.pop(user_id, None)
 
-    sender_name = html.escape(
-        message.from_user.first_name or 'Игрок'
-    )
+    sender_name = html.escape(message.from_user.first_name or 'Игрок')
 
     username = (
         '@' + html.escape(message.from_user.username)
@@ -972,6 +821,25 @@ def handle_player_pm(message):
     )
 
     category_icon = '📝' if category == 'ЖАЛОБА' else '❓'
+    log_category = 'complaint' if category == 'ЖАЛОБА' else 'question'
+
+    content = (
+        message.text
+        or message.caption
+        or f'[Вложение: {message.content_type}]'
+    )
+
+    # Записываем только жалобы и вопросы
+    write_log(
+        log_category,
+        actor=user_info(message.from_user),
+        details={
+            'message': content[:2000],
+            'content_type': message.content_type,
+            'message_id': message.message_id
+        },
+        event_time=message_time(message)
+    )
 
     footer = (
         '━━━━━━━━━━━━━━━━━━━━\n'
@@ -982,7 +850,6 @@ def handle_player_pm(message):
     )
 
     if message.content_type == 'text':
-
         formatted_msg = (
             f'{category_icon} <b>НОВОЕ ОБРАЩЕНИЕ: {category}</b>\n'
             '━━━━━━━━━━━━━━━━━━━━\n'
@@ -998,7 +865,6 @@ def handle_player_pm(message):
         )
 
     else:
-
         bot.forward_message(
             ADMIN_CHAT_ID,
             message.chat.id,
@@ -1038,27 +904,15 @@ def handle_player_pm(message):
     ]
 )
 def handle_admin_group(message):
-
     if not message.reply_to_message:
         return
 
     if not message.from_user:
         return
 
-    # Фиксируем действия администраторов в группе
-    if message.from_user.id in admins_list:
-
-        write_log(
-            'admin_action',
-            actor=user_info(message.from_user),
-            details={
-                'action': 'Написал сообщение в административной группе',
-                'message': (
-                    message.text or message.caption or
-                    '[Медиа]'
-                )[:500]
-            }
-        )
+    # Отвечать игрокам могут только администраторы
+    if message.from_user.id not in admins_list:
+        return
 
     if message.reply_to_message.from_user.id != bot.get_me().id:
         return
@@ -1073,7 +927,6 @@ def handle_admin_group(message):
         return
 
     try:
-
         user_id = int(
             original_text.split('ID:')[-1].split()[0]
             .replace('<code>', '')
@@ -1091,17 +944,7 @@ def handle_admin_group(message):
             '✉️ Ответ успешно доставлен игроку от имени бота.'
         )
 
-        write_log(
-            'admin_action',
-            actor=user_info(message.from_user),
-            details={
-                'action': 'Ответил игроку',
-                'target_id': user_id
-            }
-        )
-
     except Exception as e:
-
         bot.reply_to(
             message,
             f'❌ <b>Ошибка доставки:</b> '
@@ -1115,15 +958,14 @@ def handle_admin_group(message):
 # =================================
 
 if __name__ == '__main__':
-
     Thread(target=run_web, daemon=True).start()
 
     print('Бот запущен.')
     print('Время логов: Москва (UTC+3)')
     print('Главные создатели:', chiefs_list)
+    print('Администраторы:', admins_list)
 
     bot.infinity_polling(
         timeout=10,
         long_polling_timeout=5
     )
-
