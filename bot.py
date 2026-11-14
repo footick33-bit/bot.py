@@ -604,6 +604,23 @@ def myrole(message):
     register_user(message.from_user)
     bot.reply_to(message, f"🏷 Ваша роль: <b>{get_role(message.from_user.id)}</b>\n🆔 <code>{message.from_user.id}</code>", parse_mode="HTML")
 
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "команды")
+def group_word_commands(message):
+    bot.reply_to(
+        message,
+        "🤖 <b>ВСЕ КОМАНДЫ НАХОДЯТСЯ В ЛИЧНЫХ СООБЩЕНИЯХ БОТА!</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Нажмите на кнопку ниже, чтобы перейти в ЛС и начать работу.\n\n"
+        "⏳ <i>Скоро они появятся и на этом сервере!</i>",
+        parse_mode="HTML",
+        reply_markup=types.InlineKeyboardMarkup().add(
+            types.InlineKeyboardButton(
+                "Перейти в ЛС бота", 
+                url=f"https://t.me/{bot.get_me().username}"
+            )
+        )
+    )
+
 # ==================================================
 # CALLBACKS (КНОПКИ)
 # ==================================================
@@ -858,7 +875,6 @@ def admin_messages(message):
         bot.send_message(uid, "❌ Действие отменено.")
         return
 
-    # Если админ ждет ввода идеи, пропускаем его в обработчик игроков
     if waiting_for_player_action.get(uid):
         return
 
@@ -1012,7 +1028,6 @@ def player_messages(message):
     uid = message.from_user.id
     text = (message.text or "").strip()
 
-    # Обработка отмены
     if text.lower() == "отмена":
         waiting_for_admin_action.pop(uid, None)
         waiting_for_player_action.pop(uid, None)
@@ -1027,7 +1042,6 @@ def player_messages(message):
     if text.lower() == "/start": 
         return
 
-    # Если админ, но не нажимал кнопку (ждет ввода) - игнорируем
     if has_full_access(uid) and uid not in waiting_for_player_action:
         return
 
