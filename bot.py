@@ -1,4 +1,3 @@
-
 import os
 import json
 import html
@@ -26,16 +25,29 @@ COMPLAINTS_TOPIC_ID = 214
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 
-ADMINS_FILE = "admins.json"
-CHIEFS_FILE = "chiefs.json"
-TECHS_FILE = "techs.json"
-USERS_FILE = "users.json"
-RESTRICTIONS_FILE = "restrictions.json"
-LOGS_FILE = "logs.jsonl"
-SETTINGS_FILE = "settings.json"
+# Постоянная папка для всех данных.
+# На хостинге можно указать BOT_DATA_DIR.
+DATA_DIR = os.path.abspath(
+    os.getenv("BOT_DATA_DIR", os.path.dirname(__file__))
+)
+os.makedirs(DATA_DIR, exist_ok=True)
 
-# Эти пользователи принудительно считаются игроками.
-# Их ID не может получить административные права через JSON.
+
+def data_path(filename):
+    return os.path.join(DATA_DIR, filename)
+
+
+ADMINS_FILE = data_path("admins.json")
+CHIEFS_FILE = data_path("chiefs.json")
+TECHS_FILE = data_path("techs.json")
+ROLES_FILE = data_path("roles.json")
+
+USERS_FILE = data_path("users.json")
+RESTRICTIONS_FILE = data_path("restrictions.json")
+LOGS_FILE = data_path("logs.jsonl")
+SETTINGS_FILE = data_path("settings.json")
+
+# Эти пользователи всегда остаются игроками.
 FORCED_PLAYERS = {9026071816}
 
 bot = telebot.TeleBot(TOKEN)
@@ -141,19 +153,42 @@ def get_name(uid):
 
 
 # ==========================================
-# РОЛИ
+# ПОСТОЯННАЯ СИСТЕМА РОЛЕЙ
 # ==========================================
 
 def save_roles():
-    # Принудительно исключаем игроков из стаффа.
+    global admins_list, chiefs_list, techs_list
+
+    # Закреплённые игроки не могут стать стаффом.
     for uid in FORCED_PLAYERS:
         admins_list.discard(uid)
         chiefs_list.discard(uid)
         techs_list.discard(uid)
 
+    # Владелец всегда остаётся в техническом отделе.
+    techs_list.add(OWNER_ID)
+
+    # Владелец не дублируется в других должностях.
+    chiefs_list.discard(OWNER_ID)
+    admins_list.discard(OWNER_ID)
+
+    # Главные создатели и технический отдел
+    # автоматически имеют права администратора.
     admins_list.update(chiefs_list)
     admins_list.update(techs_list)
 
+    # Единая база всех должностей.
+    roles_data = {
+        "owner": OWNER_ID,
+        "admins": sorted(admins_list),
+        "chiefs": sorted(chiefs_list),
+        "techs": sorted(techs_list)
+    }
+
+    # Основное постоянное хранилище.
+    save_json(ROLES_FILE, roles_data)
+
+    # Резервная совместимость со старыми файлами.
     save_json(ADMINS_FILE, sorted(admins_list))
     save_json(CHIEFS_FILE, sorted(chiefs_list))
     save_json(TECHS_FILE, sorted(techs_list))
@@ -162,27 +197,65 @@ def save_roles():
 def load_roles():
     global admins_list, chiefs_list, techs_list
 
-    admins_list = set(map(int, load_json(ADMINS_FILE, [])))
-    chiefs_list = set(map(int, load_json(CHIEFS_FILE, [])))
-    techs_list = set(map(int, load_json(TECHS_FILE, [])))
+    roles_data = load_json(ROLES_FILE, None)
 
-    # Владелец не должен быть обычным главным создателем.
-    chiefs_list.discard(OWNER_ID)
+    if isinstance(roles_data, dict):
+        try:
+            admins_list = set(
+                int(x) for x in roles_data.get("admins", [])
+            )
+            chiefs_list = set(
+                int(x) for x in roles_data.get("chiefs", [])
+            )
+            techs_list = set(
+                int(x) for x in roles_data.get("techs", [])
+            )
+
+            print("Загружена единая база ролей.")
+
+        except (ValueError, TypeError):
+            print("Ошибка базы ролей. Используются старые файлы.")
+            roles_data = None
+
+    # Первый запуск новой системы:
+    # переносим все существующие должности.
+    if roles_data is None:
+        admins_list = set(
+            int(x) for x in load_json(ADMINS_FILE, [])
+        )
+        chiefs_list = set(
+            int(x) for x in load_json(CHIEFS_FILE, [])
+        )
+        techs_list = set(
+            int(x) for x in load_json(TECHS_FILE, [])
+        )
+
+        print("Выполнен перенос старых ролей.")
+
+    # Защита владельца.
     admins_list.discard(OWNER_ID)
-
-    # Владелец всегда входит в технический отдел.
+    chiefs_list.discard(OWNER_ID)
     techs_list.add(OWNER_ID)
 
-    # Удаляем принудительных игроков из всех ролей.
+    # Защита закреплённых игроков.
     for uid in FORCED_PLAYERS:
         admins_list.discard(uid)
         chiefs_list.discard(uid)
         techs_list.discard(uid)
 
+    # Восстановление полного административного доступа.
     admins_list.update(chiefs_list)
     admins_list.update(techs_list)
 
+    # Сохраняем восстановленную базу.
     save_roles()
+
+    print("================================")
+    print("ПОСТОЯННАЯ СИСТЕМА РОЛЕЙ")
+    print("Главные создатели:", chiefs_list)
+    print("Технический отдел:", techs_list)
+    print("Администраторы:", admins_list)
+    print("================================")
 
 
 def is_chief(uid):
@@ -206,11 +279,19 @@ def has_full_access(uid):
 
 
 def can_manage_staff(uid):
-    return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
+    return (
+        uid == OWNER_ID
+        or is_chief(uid)
+        or is_tech(uid)
+    )
 
 
 def can_manage_maintenance(uid):
-    return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
+    return (
+        uid == OWNER_ID
+        or is_chief(uid)
+        or is_tech(uid)
+    )
 
 
 def get_role(uid):
@@ -793,14 +874,12 @@ def handle_start(message):
     waiting_for_player_action.pop(uid, None)
     pending_restrictions.pop(uid, None)
 
-    # Удаляем старую нижнюю клавиатуру.
     bot.send_message(
         uid,
         "Меню обновлено.",
         reply_markup=types.ReplyKeyboardRemove()
     )
 
-    # Принудительно определённый игрок всегда получает меню игрока.
     if uid in FORCED_PLAYERS or not has_full_access(uid):
         if maintenance_mode:
             bot.send_message(
@@ -889,9 +968,7 @@ def handle_callbacks(call):
 
     register_user(call.from_user)
 
-    # --------------------------------------
     # КНОПКИ ИГРОКОВ
-    # --------------------------------------
 
     if data in (
         "player_complaint",
@@ -947,9 +1024,7 @@ def handle_callbacks(call):
             )
             return
 
-    # --------------------------------------
-    # ПРОВЕРКА АДМИНИСТРАТИВНОГО ДОСТУПА
-    # --------------------------------------
+    # ПРОВЕРКА ДОСТУПА
 
     if not has_full_access(uid):
         bot.answer_callback_query(
@@ -961,9 +1036,7 @@ def handle_callbacks(call):
 
     bot.answer_callback_query(call.id)
 
-    # --------------------------------------
     # ГЛАВНОЕ МЕНЮ
-    # --------------------------------------
 
     if data == "admin_home":
         bot.send_message(
@@ -979,9 +1052,7 @@ def handle_callbacks(call):
         )
         return
 
-    # --------------------------------------
     # ПЕРСОНАЛ
-    # --------------------------------------
 
     if data == "section_staff":
         bot.send_message(
@@ -994,9 +1065,7 @@ def handle_callbacks(call):
         )
         return
 
-    # --------------------------------------
     # ОБРАЩЕНИЯ
-    # --------------------------------------
 
     if data == "section_logs":
         bot.send_message(
@@ -1009,9 +1078,7 @@ def handle_callbacks(call):
         )
         return
 
-    # --------------------------------------
     # ОГРАНИЧЕНИЯ
-    # --------------------------------------
 
     if data == "section_restrictions":
         bot.send_message(
@@ -1024,9 +1091,7 @@ def handle_callbacks(call):
         )
         return
 
-    # --------------------------------------
     # НАСТРОЙКИ
-    # --------------------------------------
 
     if data == "section_settings":
         bot.send_message(
@@ -1040,9 +1105,7 @@ def handle_callbacks(call):
         )
         return
 
-    # --------------------------------------
     # ТЕХНИЧЕСКИЕ РАБОТЫ
-    # --------------------------------------
 
     if data == "maintenance_toggle":
         if not can_manage_maintenance(uid):
@@ -1069,17 +1132,13 @@ def handle_callbacks(call):
         )
         return
 
-    # --------------------------------------
     # СОСТАВ СТАФФА
-    # --------------------------------------
 
     if data == "show_staff":
         show_staff(uid, admin=True)
         return
 
-    # --------------------------------------
     # ЛОГИ
-    # --------------------------------------
 
     if data == "logs_actions":
         show_logs(uid, "admin_action")
@@ -1099,9 +1158,7 @@ def handle_callbacks(call):
         )
         return
 
-    # --------------------------------------
     # УПРАВЛЕНИЕ РОЛЯМИ
-    # --------------------------------------
 
     role_actions = {
         "role_add": ("add", "Введите @username нового администратора."),
@@ -1130,9 +1187,7 @@ def handle_callbacks(call):
         )
         return
 
-    # --------------------------------------
     # ВЫДАЧА ОГРАНИЧЕНИЯ
-    # --------------------------------------
 
     if data == "restriction_add":
         waiting_for_admin_action[uid] = "restriction_target"
@@ -1161,9 +1216,7 @@ def handle_callbacks(call):
         show_restrictions(uid)
         return
 
-    # --------------------------------------
     # ВЫБОР ТИПА ОГРАНИЧЕНИЯ
-    # --------------------------------------
 
     if data.startswith("rscope_"):
         pending = pending_restrictions.get(uid)
@@ -1220,9 +1273,7 @@ def handle_callbacks(call):
         )
         return
 
-    # --------------------------------------
     # ВЫБОР СРОКА
-    # --------------------------------------
 
     if data.startswith("rduration_"):
         pending = pending_restrictions.get(uid)
@@ -1252,9 +1303,7 @@ def handle_callbacks(call):
         bot.send_message(uid, "📌 Теперь отправьте причину ограничения.")
         return
 
-    # --------------------------------------
     # ОТМЕНА ОГРАНИЧЕНИЯ
-    # --------------------------------------
 
     if data == "restriction_cancel":
         pending_restrictions.pop(uid, None)
@@ -1834,6 +1883,7 @@ if __name__ == "__main__":
     print("================================")
     print("БОТ УСПЕШНО ЗАПУСКАЕТСЯ")
     print("Время: Москва (UTC+3)")
+    print("Папка данных:", DATA_DIR)
     print("Главные создатели:", chiefs_list)
     print("Технический отдел:", techs_list)
     print("Администраторы:", admins_list)
@@ -1845,4 +1895,4 @@ if __name__ == "__main__":
         timeout=10,
         long_polling_timeout=5,
         skip_pending=True
-    )
+)
