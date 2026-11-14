@@ -16,7 +16,7 @@ from telebot import types
 # НАСТРОЙКИ
 # ==========================================
 
-TOKEN = os.getenv("9027176899:AAFENGMTAR1RJ2ACZ4CiwuGSc81vJB5mLu4", "9027176899:AAFENGMTAR1RJ2ACZ4CiwuGSc81vJB5mLu4")
+TOKEN = os.getenv("9027176899:AAFENGMTAR1RJ2ACZ4CiwuGSc81vJB5mLu4", "ВСТАВЬ_НОВЫЙ_ТОКЕН")
 
 OWNER_ID = 5267430956
 OWNER_USERNAME = "bb_narattives"
@@ -172,7 +172,11 @@ def is_tech(uid):
 
 
 def has_full_access(uid):
-    return uid in admins_list or uid in chiefs_list or uid in techs_list
+    return (
+        uid in admins_list
+        or uid in chiefs_list
+        or uid in techs_list
+    )
 
 
 def can_manage_staff(uid):
@@ -197,7 +201,7 @@ def get_role(uid):
 
 
 # ==========================================
-# ЗАГРУЗКА ДАННЫХ
+# ЗАГРУЗКА
 # ==========================================
 
 def load_users():
@@ -350,14 +354,15 @@ def show_logs(uid, category=None, search_id=None):
 
 
 # ==========================================
-# СОСТАВ СОТРУДНИКОВ
+# СОСТАВ СТАФФА
 # ==========================================
 
 def get_staff_text():
     sections = [
         ("👑 ГЛАВНЫЙ СОЗДАТЕЛЬ", chiefs_list),
         ("🖥 ТЕХНИЧЕСКИЙ ОТДЕЛ", techs_list),
-        ("🛡 АДМИНИСТРАЦИЯ", admins_list - chiefs_list - techs_list)
+        ("🛡 АДМИНИСТРАЦИЯ",
+         admins_list - chiefs_list - techs_list)
     ]
 
     result = []
@@ -366,15 +371,14 @@ def get_staff_text():
         if not members:
             continue
 
-        result.append(f"<b>{title}</b>\n━━━━━━━━━━━━━━━━━━━━")
+        result.append(
+            f"<b>{title}</b>\n━━━━━━━━━━━━━━━━━━━━"
+        )
 
         for uid in sorted(members):
-            name = html.escape(str(get_name(uid)))
-            username = html.escape(str(get_username(uid)))
-
             result.append(
-                f"👤 <b>{name}</b>\n"
-                f"🔗 {username}\n"
+                f"👤 <b>{html.escape(str(get_name(uid)))}</b>\n"
+                f"🔗 {html.escape(str(get_username(uid)))}\n"
                 f"🆔 <code>{uid}</code>"
             )
 
@@ -424,12 +428,12 @@ def get_active_restriction(uid, category):
     if not data:
         return None
 
-    until = data.get(category)
+    item = data.get(category)
 
-    if not until:
+    if not item:
         return None
 
-    if int(until["until"]) <= int(time.time()):
+    if int(item["until"]) <= int(time.time()):
         data.pop(category, None)
 
         if not data:
@@ -479,39 +483,11 @@ def remove_restrictions(target_id):
     return True
 
 
-def restriction_text(target_id):
-    data = restrictions.get(str(target_id))
-
-    if not data:
-        return "Ограничений нет."
-
-    result = []
-
-    for category, title in [
-        ("complaint", "📝 Жалобы"),
-        ("question", "❓ Вопросы")
-    ]:
-        item = data.get(category)
-
-        if not item or int(item["until"]) <= int(time.time()):
-            continue
-
-        result.append(
-            f"{title}\n"
-            f"⏳ До: {format_timestamp(item['until'])} МСК\n"
-            f"📌 Причина: {html.escape(str(item.get('reason', 'Не указана')))}\n"
-            f"👮 Выдал ID: <code>{item.get('admin_id', '?')}</code>"
-        )
-
-    return "\n\n".join(result) or "Активных ограничений нет."
-
-
 def show_restrictions(uid):
     result = []
 
     for target, data in restrictions.items():
         active = []
-
         active_until = []
 
         for category, title in [
@@ -549,7 +525,7 @@ def show_restrictions(uid):
 # КЛАВИАТУРЫ
 # ==========================================
 
-# ГЛАВНОЕ МЕНЮ: 4 РАЗДЕЛА
+# ГЛАВНАЯ ПАНЕЛЬ
 
 def get_admin_keyboard(uid):
     markup = types.InlineKeyboardMarkup(row_width=2)
@@ -703,16 +679,19 @@ def restrictions_keyboard():
 
 # НАСТРОЙКИ
 
-def settings_keyboard():
+def settings_keyboard(uid):
     markup = types.InlineKeyboardMarkup(row_width=1)
 
-    markup.add(
-        types.InlineKeyboardButton(
-            "🛠 Технические работы: "
-            + ("ВКЛ" if maintenance_mode else "ВЫКЛ"),
-            callback_data="maintenance_toggle"
+    # Кнопка видна только техотделу и главным создателям.
+
+    if can_manage_maintenance(uid):
+        markup.add(
+            types.InlineKeyboardButton(
+                "🛠 Технические работы: "
+                + ("ВКЛ" if maintenance_mode else "ВЫКЛ"),
+                callback_data="maintenance_toggle"
+            )
         )
-    )
 
     markup.add(
         types.InlineKeyboardButton(
@@ -724,21 +703,27 @@ def settings_keyboard():
     return markup
 
 
-# ИГРОКИ
+# ИГРОКИ: ТОЛЬКО INLINE-КНОПКИ
 
 def get_player_keyboard():
-    markup = types.ReplyKeyboardMarkup(
-        resize_keyboard=True,
-        row_width=2
+    markup = types.InlineKeyboardMarkup(row_width=2)
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "📝 Подать жалобу",
+            callback_data="player_complaint"
+        ),
+        types.InlineKeyboardButton(
+            "❓ Задать вопрос",
+            callback_data="player_question"
+        )
     )
 
     markup.add(
-        types.KeyboardButton("📝 Подать жалобу"),
-        types.KeyboardButton("❓ Задать вопрос")
-    )
-
-    markup.add(
-        types.KeyboardButton("👥 Весь стафф")
+        types.InlineKeyboardButton(
+            "👥 Весь стафф",
+            callback_data="player_staff"
+        )
     )
 
     return markup
@@ -790,6 +775,13 @@ def handle_start(message):
     waiting_for_player_action.pop(uid, None)
     pending_restrictions.pop(uid, None)
 
+    # УДАЛЯЕМ СТАРУЮ НИЖНЮЮ КЛАВИАТУРУ
+    bot.send_message(
+        uid,
+        "Меню обновлено.",
+        reply_markup=types.ReplyKeyboardRemove()
+    )
+
     if has_full_access(uid):
         bot.send_message(
             uid,
@@ -801,7 +793,7 @@ def handle_start(message):
             f"🛠 Технические работы: "
             f"{'🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'}\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "Выберите один из четырёх разделов.",
+            "Выберите необходимый раздел.",
             parse_mode="HTML",
             reply_markup=get_admin_keyboard(uid)
         )
@@ -825,7 +817,7 @@ def handle_start(message):
 
 
 # ==========================================
-# INLINE-ПАНЕЛЬ
+# INLINE CALLBACKS
 # ==========================================
 
 @bot.callback_query_handler(func=lambda c: True)
@@ -835,6 +827,71 @@ def handle_callbacks(call):
     uid = call.from_user.id
     data = call.data
 
+    register_user(call.from_user)
+
+    # ======================================
+    # КНОПКИ ИГРОКОВ
+    # ======================================
+
+    if data in (
+        "player_complaint",
+        "player_question",
+        "player_staff"
+    ):
+
+        if has_full_access(uid):
+            bot.answer_callback_query(
+                call.id,
+                "Это меню для игроков.",
+                show_alert=True
+            )
+            return
+
+        bot.answer_callback_query(call.id)
+
+        if maintenance_mode:
+            bot.send_message(
+                uid,
+                MAINTENANCE_TEXT,
+                parse_mode="HTML"
+            )
+            return
+
+        if data == "player_staff":
+            show_staff(uid)
+            return
+
+        if data == "player_complaint":
+            waiting_for_player_action[uid] = "ЖАЛОБА"
+
+            bot.send_message(
+                uid,
+                "📝 <b>ПОДАЧА ЖАЛОБЫ</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "Опишите ситуацию и отправьте сообщение.\n"
+                "Можно прикрепить фото, видео или документ.\n"
+                "Для отмены напишите /cancel.",
+                parse_mode="HTML"
+            )
+            return
+
+        if data == "player_question":
+            waiting_for_player_action[uid] = "ВОПРОС"
+
+            bot.send_message(
+                uid,
+                "❓ <b>ВОПРОС АДМИНИСТРАЦИИ</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "Отправьте свой вопрос.\n"
+                "Для отмены напишите /cancel.",
+                parse_mode="HTML"
+            )
+            return
+
+    # ======================================
+    # ПРОВЕРКА ДОСТУПА АДМИНИСТРАЦИИ
+    # ======================================
+
     if not has_full_access(uid):
         bot.answer_callback_query(
             call.id,
@@ -843,10 +900,11 @@ def handle_callbacks(call):
         )
         return
 
-    register_user(call.from_user)
     bot.answer_callback_query(call.id)
 
+    # ======================================
     # ГЛАВНОЕ МЕНЮ
+    # ======================================
 
     if data == "admin_home":
         bot.send_message(
@@ -856,13 +914,15 @@ def handle_callbacks(call):
             f"👤 {html.escape(call.from_user.first_name or 'Сотрудник')}\n"
             f"🏷 Должность: <b>{get_role(uid)}</b>\n"
             f"🕒 {current_time()} МСК\n"
-            "Выберите один из четырёх разделов.",
+            "Выберите раздел.",
             parse_mode="HTML",
             reply_markup=get_admin_keyboard(uid)
         )
         return
 
+    # ======================================
     # РАЗДЕЛ ПЕРСОНАЛ
+    # ======================================
 
     if data == "section_staff":
         bot.send_message(
@@ -875,7 +935,9 @@ def handle_callbacks(call):
         )
         return
 
+    # ======================================
     # РАЗДЕЛ ОБРАЩЕНИЙ
+    # ======================================
 
     if data == "section_logs":
         bot.send_message(
@@ -888,7 +950,9 @@ def handle_callbacks(call):
         )
         return
 
+    # ======================================
     # РАЗДЕЛ ОГРАНИЧЕНИЙ
+    # ======================================
 
     if data == "section_restrictions":
         bot.send_message(
@@ -901,7 +965,9 @@ def handle_callbacks(call):
         )
         return
 
+    # ======================================
     # РАЗДЕЛ НАСТРОЕК
+    # ======================================
 
     if data == "section_settings":
         bot.send_message(
@@ -911,17 +977,22 @@ def handle_callbacks(call):
             f"Технические работы: "
             f"{'🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'}",
             parse_mode="HTML",
-            reply_markup=settings_keyboard()
+            reply_markup=settings_keyboard(uid)
         )
         return
 
+    # ======================================
     # ТЕХНИЧЕСКИЕ РАБОТЫ
+    # ======================================
 
     if data == "maintenance_toggle":
+
+        # ПОВТОРНАЯ ПРОВЕРКА ПРАВ НА СЕРВЕРЕ
+
         if not can_manage_maintenance(uid):
             bot.answer_callback_query(
                 call.id,
-                "⛔ Недостаточно прав.",
+                "⛔ Только техотдел и главные создатели!",
                 show_alert=True
             )
             return
@@ -942,17 +1013,21 @@ def handle_callbacks(call):
             f"Технические работы: "
             f"{'🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'}",
             parse_mode="HTML",
-            reply_markup=settings_keyboard()
+            reply_markup=settings_keyboard(uid)
         )
         return
 
-    # ПОКАЗАТЬ СОСТАВ
+    # ======================================
+    # СОСТАВ СТАФФА
+    # ======================================
 
     if data == "show_staff":
         show_staff(uid, admin=True)
         return
 
+    # ======================================
     # ЛОГИ
+    # ======================================
 
     if data == "logs_actions":
         show_logs(uid, "admin_action")
@@ -972,7 +1047,9 @@ def handle_callbacks(call):
         )
         return
 
+    # ======================================
     # УПРАВЛЕНИЕ РОЛЯМИ
+    # ======================================
 
     role_actions = {
         "role_add": ("add", "Введите @username нового администратора."),
@@ -984,6 +1061,7 @@ def handle_callbacks(call):
     }
 
     if data in role_actions:
+
         if not can_manage_staff(uid):
             bot.answer_callback_query(
                 call.id,
@@ -1005,7 +1083,9 @@ def handle_callbacks(call):
         )
         return
 
-    # ВЫДАЧА ОГРАНИЧЕНИЙ
+    # ======================================
+    # ВЫДАЧА ОГРАНИЧЕНИЯ
+    # ======================================
 
     if data == "restriction_add":
         waiting_for_admin_action[uid] = "restriction_target"
@@ -1034,7 +1114,9 @@ def handle_callbacks(call):
         show_restrictions(uid)
         return
 
+    # ======================================
     # ВЫБОР ТИПА ОГРАНИЧЕНИЯ
+    # ======================================
 
     if data.startswith("rscope_"):
         pending = pending_restrictions.get(uid)
@@ -1090,7 +1172,9 @@ def handle_callbacks(call):
         )
         return
 
+    # ======================================
     # ВЫБОР СРОКА
+    # ======================================
 
     if data.startswith("rduration_"):
         pending = pending_restrictions.get(uid)
@@ -1123,7 +1207,9 @@ def handle_callbacks(call):
         )
         return
 
+    # ======================================
     # ОТМЕНА ОГРАНИЧЕНИЯ
+    # ======================================
 
     if data == "restriction_cancel":
         pending_restrictions.pop(uid, None)
@@ -1157,342 +1243,334 @@ def handle_admin_pm(message):
         waiting_for_admin_action.pop(uid, None)
         pending_restrictions.pop(uid, None)
 
-        bot.send_message(
-            uid,
-            "❌ Действие отменено.",
-            reply_markup=types.ReplyKeyboardRemove()
-        )
+        bot.send_message(uid, "❌ Действие отменено.")
         return
 
     action = waiting_for_admin_action.get(uid)
 
-    if action:
+    if not action:
+        return
 
-        if message.content_type != "text":
-            bot.send_message(uid, "⚠️ Отправьте текст.")
+    if message.content_type != "text":
+        bot.send_message(uid, "⚠️ Отправьте текст.")
+        return
+
+    # ПОИСК
+
+    if action == "search":
+        if not text.isdigit():
+            bot.send_message(uid, "Отправьте цифровой ID.")
             return
 
-        # ПОИСК
+        waiting_for_admin_action.pop(uid, None)
+        show_logs(uid, search_id=int(text))
+        return
 
-        if action == "search":
-            if not text.isdigit():
-                bot.send_message(uid, "Отправьте цифровой ID.")
-                return
+    # ВЫДАЧА ОГРАНИЧЕНИЯ
 
-            waiting_for_admin_action.pop(uid, None)
-            show_logs(uid, search_id=int(text))
+    if action == "restriction_target":
+        if not text.isdigit():
+            bot.send_message(uid, "⚠️ ID должен состоять из цифр.")
             return
 
-        # ВЫДАЧА ОГРАНИЧЕНИЯ
+        target_id = int(text)
 
-        if action == "restriction_target":
-            if not text.isdigit():
-                bot.send_message(uid, "⚠️ ID должен состоять из цифр.")
-                return
-
-            target_id = int(text)
-
-            if has_full_access(target_id):
-                bot.send_message(
-                    uid,
-                    "⛔ Нельзя выдавать ограничения сотрудникам стаффа."
-                )
-                return
-
-            pending_restrictions[uid] = {
-                "target_id": target_id
-            }
-
-            waiting_for_admin_action.pop(uid, None)
-
-            markup = types.InlineKeyboardMarkup(row_width=1)
-
-            markup.add(
-                types.InlineKeyboardButton(
-                    "📝 Только жалобы",
-                    callback_data="rscope_complaint"
-                ),
-                types.InlineKeyboardButton(
-                    "❓ Только вопросы",
-                    callback_data="rscope_question"
-                ),
-                types.InlineKeyboardButton(
-                    "🔇 Жалобы и вопросы",
-                    callback_data="rscope_both"
-                ),
-                types.InlineKeyboardButton(
-                    "❌ Отмена",
-                    callback_data="restriction_cancel"
-                )
-            )
-
+        if has_full_access(target_id):
             bot.send_message(
                 uid,
-                f"<b>ПОЛЬЗОВАТЕЛЬ:</b> <code>{target_id}</code>\n"
-                "Выберите тип ограничения.",
-                parse_mode="HTML",
-                reply_markup=markup
+                "⛔ Нельзя выдавать ограничения сотрудникам стаффа."
             )
             return
 
-        # СНЯТИЕ ОГРАНИЧЕНИЯ
+        pending_restrictions[uid] = {
+            "target_id": target_id
+        }
 
-        if action == "restriction_remove_target":
-            if not text.isdigit():
-                bot.send_message(uid, "⚠️ Введите цифровой ID.")
-                return
+        waiting_for_admin_action.pop(uid, None)
 
-            target_id = int(text)
+        markup = types.InlineKeyboardMarkup(row_width=1)
 
-            waiting_for_admin_action.pop(uid, None)
-
-            if remove_restrictions(target_id):
-                log_admin_action(
-                    message,
-                    "Снял все ограничения",
-                    {"target_id": target_id}
-                )
-
-                bot.send_message(
-                    uid,
-                    f"✅ Ограничения пользователя {target_id} сняты.",
-                    reply_markup=get_admin_keyboard(uid)
-                )
-
-                try:
-                    bot.send_message(
-                        target_id,
-                        "🟢 Все ограничения на отправку жалоб и вопросов сняты."
-                    )
-                except Exception:
-                    pass
-            else:
-                bot.send_message(uid, "ℹ️ У пользователя нет ограничений.")
-
-            return
-
-        # СВОЙ СРОК
-
-        if action == "restriction_custom_hours":
-            if not text.isdigit() or not (1 <= int(text) <= 8760):
-                bot.send_message(
-                    uid,
-                    "⚠️ Укажите срок от 1 до 8760 часов."
-                )
-                return
-
-            pending = pending_restrictions.get(uid)
-
-            if not pending:
-                waiting_for_admin_action.pop(uid, None)
-                return
-
-            pending["duration"] = int(text) * 3600
-
-            waiting_for_admin_action[uid] = "restriction_reason"
-
-            bot.send_message(uid, "📌 Отправьте причину ограничения.")
-            return
-
-        # ПРИЧИНА ОГРАНИЧЕНИЯ
-
-        if action == "restriction_reason":
-            pending = pending_restrictions.get(uid)
-
-            if not pending:
-                waiting_for_admin_action.pop(uid, None)
-                return
-
-            target_id = pending["target_id"]
-            scope = pending["scope"]
-            duration = pending["duration"]
-            reason = text[:500]
-
-            until = apply_restriction(
-                target_id,
-                scope,
-                duration,
-                reason,
-                uid
+        markup.add(
+            types.InlineKeyboardButton(
+                "📝 Только жалобы",
+                callback_data="rscope_complaint"
+            ),
+            types.InlineKeyboardButton(
+                "❓ Только вопросы",
+                callback_data="rscope_question"
+            ),
+            types.InlineKeyboardButton(
+                "🔇 Жалобы и вопросы",
+                callback_data="rscope_both"
+            ),
+            types.InlineKeyboardButton(
+                "❌ Отмена",
+                callback_data="restriction_cancel"
             )
+        )
 
-            pending_restrictions.pop(uid, None)
-            waiting_for_admin_action.pop(uid, None)
+        bot.send_message(
+            uid,
+            f"<b>ПОЛЬЗОВАТЕЛЬ:</b> <code>{target_id}</code>\n"
+            "Выберите тип ограничения.",
+            parse_mode="HTML",
+            reply_markup=markup
+        )
+        return
 
+    # СНЯТИЕ ОГРАНИЧЕНИЯ
+
+    if action == "restriction_remove_target":
+        if not text.isdigit():
+            bot.send_message(uid, "⚠️ Введите цифровой ID.")
+            return
+
+        target_id = int(text)
+        waiting_for_admin_action.pop(uid, None)
+
+        if remove_restrictions(target_id):
             log_admin_action(
                 message,
-                "Выдал ограничение",
-                {
-                    "target_id": target_id,
-                    "scope": scope,
-                    "duration": duration,
-                    "reason": reason,
-                    "until": until
-                }
+                "Снял все ограничения",
+                {"target_id": target_id}
             )
-
-            scope_names = {
-                "complaint": "Только жалобы",
-                "question": "Только вопросы",
-                "both": "Жалобы и вопросы"
-            }
 
             bot.send_message(
                 uid,
-                "✅ <b>ОГРАНИЧЕНИЕ ВЫДАНО</b>\n"
-                "━━━━━━━━━━━━━━━━━━━━\n"
-                f"🆔 ID: <code>{target_id}</code>\n"
-                f"🚫 Тип: {scope_names[scope]}\n"
-                f"📌 Причина: {html.escape(reason)}\n"
-                f"⏳ До: {format_timestamp(until)} МСК",
-                parse_mode="HTML",
-                reply_markup=get_admin_keyboard(uid)
+                f"✅ Ограничения пользователя {target_id} сняты."
             )
 
             try:
                 bot.send_message(
                     target_id,
-                    "🔇 <b>ВАМ ВЫДАНО ОГРАНИЧЕНИЕ</b>\n"
-                    "━━━━━━━━━━━━━━━━━━━━\n"
-                    f"🚫 Тип: {scope_names[scope]}\n"
-                    f"📌 Причина: {html.escape(reason)}\n"
-                    f"⏳ До: {format_timestamp(until)} МСК\n\n"
-                    "После окончания срока возможность отправки обращений "
-                    "восстановится автоматически.",
-                    parse_mode="HTML"
+                    "🟢 Все ограничения на отправку жалоб и вопросов сняты."
                 )
             except Exception:
                 pass
+        else:
+            bot.send_message(uid, "ℹ️ У пользователя нет ограничений.")
 
+        return
+
+    # СВОЙ СРОК
+
+    if action == "restriction_custom_hours":
+        if not text.isdigit() or not (1 <= int(text) <= 8760):
+            bot.send_message(
+                uid,
+                "⚠️ Укажите срок от 1 до 8760 часов."
+            )
             return
 
-        # УПРАВЛЕНИЕ РОЛЯМИ
+        pending = pending_restrictions.get(uid)
 
-        if not can_manage_staff(uid):
+        if not pending:
             waiting_for_admin_action.pop(uid, None)
             return
 
-        if not re.fullmatch(r"@?[A-Za-z0-9_]{5,32}", text):
-            bot.send_message(
-                uid,
-                "⚠️ Неверный username.\n"
-                "Пример: @username"
-            )
+        pending["duration"] = int(text) * 3600
+
+        waiting_for_admin_action[uid] = "restriction_reason"
+
+        bot.send_message(uid, "📌 Отправьте причину ограничения.")
+        return
+
+    # ПРИЧИНА ОГРАНИЧЕНИЯ
+
+    if action == "restriction_reason":
+        pending = pending_restrictions.get(uid)
+
+        if not pending:
+            waiting_for_admin_action.pop(uid, None)
             return
 
-        target_id = find_user(text)
+        target_id = pending["target_id"]
+        scope = pending["scope"]
+        duration = pending["duration"]
+        reason = text[:500]
 
-        if target_id is None:
-            bot.send_message(
-                uid,
-                "❌ Пользователь не найден.\n"
-                "Он должен хотя бы один раз запустить бота через /start."
-            )
-            return
+        until = apply_restriction(
+            target_id,
+            scope,
+            duration,
+            reason,
+            uid
+        )
 
+        pending_restrictions.pop(uid, None)
         waiting_for_admin_action.pop(uid, None)
-
-        if action == "add":
-            if target_id in admins_list:
-                bot.send_message(uid, "У пользователя уже есть права.")
-                return
-
-            admins_list.add(target_id)
-            save_roles()
-            result = "Выдал права администратора"
-
-        elif action == "del":
-            if target_id in chiefs_list or target_id in techs_list:
-                bot.send_message(uid, "⚠️ Нельзя снять права этим способом.")
-                return
-
-            if target_id not in admins_list:
-                bot.send_message(uid, "Пользователь не администратор.")
-                return
-
-            admins_list.remove(target_id)
-            save_roles()
-            result = "Снял права администратора"
-
-        elif action == "tech_add":
-            techs_list.add(target_id)
-            admins_list.add(target_id)
-            save_roles()
-            result = "Добавил в технический отдел"
-
-        elif action == "tech_del":
-            if target_id == OWNER_ID:
-                bot.send_message(
-                    uid,
-                    "⛔ Нельзя удалить первоначальный технический аккаунт."
-                )
-                return
-
-            if target_id not in techs_list:
-                bot.send_message(uid, "Пользователь не в техотделе.")
-                return
-
-            techs_list.remove(target_id)
-
-            if target_id not in chiefs_list:
-                admins_list.discard(target_id)
-
-            save_roles()
-            result = "Удалил из технического отдела"
-
-        elif action == "chief_add":
-            chiefs_list.add(target_id)
-            admins_list.add(target_id)
-            save_roles()
-            result = "Назначил главным создателем"
-
-        elif action == "chief_del":
-            if target_id not in chiefs_list:
-                bot.send_message(uid, "Пользователь не главный создатель.")
-                return
-
-            if len(chiefs_list) <= 1:
-                bot.send_message(
-                    uid,
-                    "⚠️ Нельзя удалить последнего главного создателя."
-                )
-                return
-
-            chiefs_list.remove(target_id)
-            admins_list.add(target_id)
-            save_roles()
-            result = "Снял роль главного создателя"
-
-        else:
-            return
 
         log_admin_action(
             message,
-            result,
-            {"target_id": target_id}
+            "Выдал ограничение",
+            {
+                "target_id": target_id,
+                "scope": scope,
+                "duration": duration,
+                "reason": reason,
+                "until": until
+            }
         )
+
+        scope_names = {
+            "complaint": "Только жалобы",
+            "question": "Только вопросы",
+            "both": "Жалобы и вопросы"
+        }
 
         bot.send_message(
             uid,
-            f"✅ <b>{result}</b>\n"
-            f"👤 {html.escape(get_name(target_id))}\n"
-            f"🆔 <code>{target_id}</code>",
-            parse_mode="HTML",
-            reply_markup=staff_keyboard(uid)
+            "✅ <b>ОГРАНИЧЕНИЕ ВЫДАНО</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"🆔 ID: <code>{target_id}</code>\n"
+            f"🚫 Тип: {scope_names[scope]}\n"
+            f"📌 Причина: {html.escape(reason)}\n"
+            f"⏳ До: {format_timestamp(until)} МСК",
+            parse_mode="HTML"
         )
 
         try:
             bot.send_message(
                 target_id,
-                f"📢 Изменение должности!\n"
-                f"Ваша новая роль: <b>{get_role(target_id)}</b>\n"
-                "Отправьте /start.",
+                "🔇 <b>ВАМ ВЫДАНО ОГРАНИЧЕНИЕ</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                f"🚫 Тип: {scope_names[scope]}\n"
+                f"📌 Причина: {html.escape(reason)}\n"
+                f"⏳ До: {format_timestamp(until)} МСК\n\n"
+                "После окончания срока возможность отправки обращений "
+                "восстановится автоматически.",
                 parse_mode="HTML"
             )
         except Exception:
             pass
 
         return
+
+    # УПРАВЛЕНИЕ РОЛЯМИ
+
+    if not can_manage_staff(uid):
+        waiting_for_admin_action.pop(uid, None)
+        return
+
+    if not re.fullmatch(r"@?[A-Za-z0-9_]{5,32}", text):
+        bot.send_message(
+            uid,
+            "⚠️ Неверный username.\n"
+            "Пример: @username"
+        )
+        return
+
+    target_id = find_user(text)
+
+    if target_id is None:
+        bot.send_message(
+            uid,
+            "❌ Пользователь не найден.\n"
+            "Он должен хотя бы один раз запустить бота через /start."
+        )
+        return
+
+    waiting_for_admin_action.pop(uid, None)
+
+    if action == "add":
+        if target_id in admins_list:
+            bot.send_message(uid, "У пользователя уже есть права.")
+            return
+
+        admins_list.add(target_id)
+        save_roles()
+        result = "Выдал права администратора"
+
+    elif action == "del":
+        if target_id in chiefs_list or target_id in techs_list:
+            bot.send_message(uid, "⚠️ Нельзя снять права этим способом.")
+            return
+
+        if target_id not in admins_list:
+            bot.send_message(uid, "Пользователь не администратор.")
+            return
+
+        admins_list.remove(target_id)
+        save_roles()
+        result = "Снял права администратора"
+
+    elif action == "tech_add":
+        techs_list.add(target_id)
+        admins_list.add(target_id)
+        save_roles()
+        result = "Добавил в технический отдел"
+
+    elif action == "tech_del":
+        if target_id == OWNER_ID:
+            bot.send_message(
+                uid,
+                "⛔ Нельзя удалить первоначальный технический аккаунт."
+            )
+            return
+
+        if target_id not in techs_list:
+            bot.send_message(uid, "Пользователь не в техотделе.")
+            return
+
+        techs_list.remove(target_id)
+
+        if target_id not in chiefs_list:
+            admins_list.discard(target_id)
+
+        save_roles()
+        result = "Удалил из технического отдела"
+
+    elif action == "chief_add":
+        chiefs_list.add(target_id)
+        admins_list.add(target_id)
+        save_roles()
+        result = "Назначил главным создателем"
+
+    elif action == "chief_del":
+        if target_id not in chiefs_list:
+            bot.send_message(uid, "Пользователь не главный создатель.")
+            return
+
+        if len(chiefs_list) <= 1:
+            bot.send_message(
+                uid,
+                "⚠️ Нельзя удалить последнего главного создателя."
+            )
+            return
+
+        chiefs_list.remove(target_id)
+        admins_list.add(target_id)
+        save_roles()
+        result = "Снял роль главного создателя"
+
+    else:
+        return
+
+    log_admin_action(
+        message,
+        result,
+        {"target_id": target_id}
+    )
+
+    bot.send_message(
+        uid,
+        f"✅ <b>{result}</b>\n"
+        f"👤 {html.escape(get_name(target_id))}\n"
+        f"🆔 <code>{target_id}</code>",
+        parse_mode="HTML",
+        reply_markup=staff_keyboard(uid)
+    )
+
+    try:
+        bot.send_message(
+            target_id,
+            f"📢 Изменение должности!\n"
+            f"Ваша новая роль: <b>{get_role(target_id)}</b>\n"
+            "Отправьте /start.",
+            parse_mode="HTML"
+        )
+    except Exception:
+        pass
 
 
 # ==========================================
@@ -1529,37 +1607,6 @@ def handle_player_pm(message):
         return
 
     text = (message.text or "").strip()
-
-    if text == "👥 Весь стафф":
-        show_staff(uid)
-        return
-
-    if text == "📝 Подать жалобу":
-        waiting_for_player_action[uid] = "ЖАЛОБА"
-
-        bot.send_message(
-            uid,
-            "📝 <b>ПОДАЧА ЖАЛОБЫ</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "Опишите ситуацию и отправьте сообщение.\n"
-            "Можно прикрепить фото, видео или документ.\n"
-            "Отмена — /cancel.",
-            parse_mode="HTML"
-        )
-        return
-
-    if text == "❓ Задать вопрос":
-        waiting_for_player_action[uid] = "ВОПРОС"
-
-        bot.send_message(
-            uid,
-            "❓ <b>ВОПРОС АДМИНИСТРАЦИИ</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "Отправьте свой вопрос.\n"
-            "Отмена — /cancel.",
-            parse_mode="HTML"
-        )
-        return
 
     category = waiting_for_player_action.get(uid)
 
