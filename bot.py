@@ -640,9 +640,14 @@ def callbacks(call):
     }
 
     if data in player_buttons or data in ("player_staff", "player_rules"):
-        if has_full_access(uid) and data not in player_buttons:
-            bot.answer_callback_query(call.id, "Это меню для игроков.", show_alert=True)
-            return
+        # Если это админ и он жмет кнопки игрока (кроме стаффа)
+        if has_full_access(uid):
+            if data == "player_idea":
+                bot.answer_callback_query(call.id, "Пока что не работает для админов, только для игроков", show_alert=True)
+                return
+            elif data != "player_staff":
+                bot.answer_callback_query(call.id, "Это меню для игроков.", show_alert=True)
+                return
         
         bot.answer_callback_query(call.id)
         
@@ -875,14 +880,18 @@ def admin_messages(message):
         bot.send_message(uid, "❌ Действие отменено.")
         return
 
-    if waiting_for_player_action.get(uid):
+    # Если админ ждет ввода данных (роль, мут, идея и т.д.) - пропускаем!
+    if waiting_for_admin_action.get(uid) or waiting_for_player_action.get(uid):
+        pass
+    else:
+        return
+
+    if message.content_type != "text":
+        bot.send_message(uid, "⚠️ Отправьте текст.")
         return
 
     action = waiting_for_admin_action.get(uid)
     if not action:
-        return
-    if message.content_type != "text":
-        bot.send_message(uid, "⚠️ Отправьте текст.")
         return
 
     if action == "rules_edit":
@@ -1020,7 +1029,7 @@ def admin_messages(message):
         pass
 
 # ==================================================
-# ОБРАБОТКА ОБРАЩЕНИЙ ИГРОКОВ (И АДМИНОВ)
+# ОБРАБОТКА ОБРАЩЕНИЙ ИГРОКОВ
 # ==================================================
 
 @bot.message_handler(chat_types=["private"], content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation", "video_note", "contact", "location"])
