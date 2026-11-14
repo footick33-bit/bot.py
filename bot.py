@@ -22,7 +22,9 @@ OWNER_ID = 5267430956
 ADMIN_CHAT_ID = -1004362249784
 COMPLAINTS_TOPIC_ID = 936
 
+# ЗАКРЕПЛЕННЫЕ РОЛИ
 FORCED_PLAYERS = set()
+FORCED_CHIEFS = {6082286875}  # Твой закрепленный Главный создатель
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 
@@ -115,6 +117,9 @@ def save_roles():
     techs_list.add(OWNER_ID)
     admins_list.discard(OWNER_ID)
     chiefs_list.discard(OWNER_ID)
+    
+    # Жестко закрепляем Главного создателя
+    chiefs_list.update(FORCED_CHIEFS)
 
     save_json(ROLES_FILE, {
         "owner": OWNER_ID,
@@ -136,6 +141,8 @@ def load_roles():
             pass
 
     techs_list.add(OWNER_ID)
+    # Жестко закрепляем Главного создателя при загрузке
+    chiefs_list.update(FORCED_CHIEFS)
     save_roles()
 
 def is_chief(uid):
@@ -808,11 +815,12 @@ def callbacks(call):
     if data == "chiefs_delete_yes":
         if uid != OWNER_ID:
             return
-        removed = list(chiefs_list)
+        removed = list(chiefs_list - FORCED_CHIEFS)  # Не трогаем закрепленных!
         chiefs_list.clear()
+        chiefs_list.update(FORCED_CHIEFS)  # Возвращаем закрепленных
         save_roles()
         log_admin_action(call.from_user, "Удалил всех главных создателей", {"removed_ids": removed})
-        bot.send_message(uid, "🗑 <b>Все главные создатели удалены.</b>", parse_mode="HTML", reply_markup=staff_keyboard())
+        bot.send_message(uid, "🗑 <b>Все главные создатели удалены (кроме закрепленных).</b>", parse_mode="HTML", reply_markup=staff_keyboard())
         for target_id in removed:
             try:
                 bot.send_message(target_id, "📢 Ваша роль главного создателя была снята.")
@@ -1040,8 +1048,8 @@ def admin_messages(message):
         bot.send_message(uid, "⛔ Нельзя изменить роль основного владельца.")
         waiting_for_admin_action.pop(uid, None)
         return
-    if target_id in FORCED_PLAYERS:
-        bot.send_message(uid, "⛔ Этот аккаунт закреплён как обычный игрок.")
+    if target_id in FORCED_CHIEFS:
+        bot.send_message(uid, "⛔ Этого пользователя нельзя изменить, он закреплён как Главный создатель.")
         waiting_for_admin_action.pop(uid, None)
         return
 
