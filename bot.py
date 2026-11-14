@@ -1180,6 +1180,150 @@ def admin_group_reply(message):
         print("Ошибка ответа игроку:", error)
         bot.reply_to(message, "❌ Не удалось отправить ответ.")
 
+# ==================================================
+# ЭКОНОМИКА И МАГАЗИН (2 ЭТАП)
+# ==================================================
+
+ECONOMY_FILE = path("economy.json")
+economy_data = load_json(ECONOMY_FILE, {})
+
+def save_economy():
+    save_json(ECONOMY_FILE, economy_data)
+
+def get_user_economy(uid):
+    uid_str = str(uid)
+    if uid_str not in economy_data:
+        economy_data[uid_str] = {
+            "coins": 0,
+            "last_work": 0,
+            "boosts": {},
+            "total_earned": 0
+        }
+        save_economy()
+    return economy_data[uid_str]
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "баланс")
+def msg_balance(message):
+    uid = message.from_user.id
+    user_econ = get_user_economy(uid)
+    coins = user_econ["coins"]
+    
+    text = (
+        f"💰 <b>ВАШ БАЛАНС</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"👤 {html.escape(message.from_user.first_name)}\n"
+        f"🪙 Монет: <b>{coins}</b>\n\n"
+        f"<i>Чтобы заработать монеты, напиши: работать</i>"
+    )
+    bot.reply_to(message, text, parse_mode="HTML")
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "работать")
+def msg_work(message):
+    uid = message.from_user.id
+    user_econ = get_user_economy(uid)
+    
+    now = int(time.time())
+    last_work = user_econ.get("last_work", 0)
+    cooldown = 3600  # 1 час
+    
+    if now - last_work < cooldown:
+        remaining = cooldown - (now - last_work)
+        minutes = remaining // 60
+        seconds = remaining % 60
+        bot.reply_to(
+            message,
+            f"⏳ Вы устали. Следующая работа будет доступна через <b>{minutes} мин {seconds} сек</b>.",
+            parse_mode="HTML"
+        )
+        return
+        
+    base_earn = random.randint(10, 50)
+    
+    # Проверяем премиум-работу
+    if user_econ["boosts"].get("premium_work", 0) > 0:
+        earned = 200
+        user_econ["boosts"]["premium_work"] -= 1
+        if user_econ["boosts"]["premium_work"] <= 0:
+            del user_econ["boosts"]["premium_work"]
+        boost_text = "\n🌟 <b>Сработал буст: Премиум-работа!</b>"
+    # Проверяем удвоение
+    elif user_econ["boosts"].get("double_work", 0) > 0:
+        earned = base_earn * 2
+        user_econ["boosts"]["double_work"] -= 1
+        if user_econ["boosts"]["double_work"] <= 0:
+            del user_econ["boosts"]["double_work"]
+        boost_text = "\n🔥 <b>Сработал буст: Удвоение!</b>"
+    else:
+        earned = base_earn
+        boost_text = ""
+        
+    user_econ["coins"] += earned
+    user_econ["last_work"] = now
+    user_econ["total_earned"] += earned
+    save_economy()
+    
+    text = (
+        f"💼 <b>РАБОТА ВЫПОЛНЕНА</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"Вы заработали: <b>+{earned} 🪙</b>{boost_text}\n"
+        f"Ваш баланс: <b>{user_econ['coins']} 🪙</b>\n\n"
+        f"<i>Следующая работа будет доступна через 1 час.</i>"
+    )
+    bot.reply_to(message, text, parse_mode="HTML")
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "магазин")
+def msg_shop(message):
+    text = (
+        f"🛒 <b>МАГАЗИН БУСТОВ</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"1️⃣ <b>Удвоение работы</b> — 100 🪙\n"
+        f"   <i>Следующая работа принесет в 2 раза больше монет.</i>\n\n"
+        f"2️⃣ <b>Премиум-работа</b> — 300 🪙\n"
+        f"   <i>Следующая работа принесет фиксированно 200 монет.</i>\n\n"
+        f"Чтобы купить, напиши: <b>купить 1</b> или <b>купить 2</b>"
+    )
+    bot.reply_to(message, text, parse_mode="HTML")
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("купить"))
+def msg_buy(message):
+    uid = message.from_user.id
+    args = message.text.lower().split()
+    
+    if len(args) < 2 or not args[1].isdigit():
+        bot.reply_to(message, "❌ Напишите: <b>купить 1</b> или <b>купить 2</b>", parse_mode="HTML")
+        return
+        
+    item_id = int(args[1])
+    user_econ = get_user_economy(uid)
+    
+    if item_id == 1:
+        price = 100
+        boost_name = "double_work"
+        item_name = "Удвоение работы"
+    elif item_id == 2:
+        price = 300
+        boost_name = "premium_work"
+        item_name = "Премиум-работа"
+    else:
+        bot.reply_to(message, "❌ Такого товара нет в магазине.")
+        return
+        
+    if user_econ["coins"] < price:
+        bot.reply_to(message, f"❌ Недостаточно монет! Нужно {price} 🪙, у вас {user_econ['coins']} 🪙.")
+        return
+        
+    user_econ["coins"] -= price
+    user_econ["boosts"][boost_name] = user_econ["boosts"].get(boost_name, 0) + 1
+    save_economy()
+    
+    bot.reply_to(
+        message,
+        f"✅ Вы успешно купили <b>{item_name}</b>!\n"
+        f"Остаток на балансе: <b>{user_econ['coins']} 🪙</b>\n\n"
+        f"<i>Буст активируется автоматически при следующей работе.</i>",
+        parse_mode="HTML"
+        )
+    
 if __name__ == "__main__":
     if not TOKEN:
         print("ОШИБКА: Переменная BOT_TOKEN не установлена на Render!")
