@@ -16,7 +16,7 @@ from telebot import types
 # НАСТРОЙКИ
 # ==========================================
 
-TOKEN = os.getenv("9027176899:AAFENGMTAR1RJ2ACZ4CiwuGSc81vJB5mLu4", "9027176899:AAFENGMTAR1RJ2ACZ4CiwuGSc81vJB5mLu4")
+TOKEN = os.getenv("9027176899:AAFENGMTAR1RJ2ACZ4CiwuGSc81vJB5mLu4", "ВСТАВЬ_НОВЫЙ_ТОКЕН")
 
 OWNER_ID = 5267430956
 OWNER_USERNAME = "bb_narattives"
@@ -33,6 +33,10 @@ USERS_FILE = "users.json"
 RESTRICTIONS_FILE = "restrictions.json"
 LOGS_FILE = "logs.jsonl"
 SETTINGS_FILE = "settings.json"
+
+# Эти пользователи принудительно считаются игроками.
+# Их ID не может получить административные права через JSON.
+FORCED_PLAYERS = {9026071816}
 
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
@@ -82,14 +86,18 @@ def load_json(filename, default):
     try:
         with open(filename, "r", encoding="utf-8") as f:
             return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
         return default
 
 
 def save_json(filename, data):
     with data_lock:
-        with open(filename, "w", encoding="utf-8") as f:
+        temp_file = filename + ".tmp"
+
+        with open(temp_file, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=4)
+
+        os.replace(temp_file, filename)
 
 
 # ==========================================
@@ -137,6 +145,12 @@ def get_name(uid):
 # ==========================================
 
 def save_roles():
+    # Принудительно исключаем игроков из стаффа.
+    for uid in FORCED_PLAYERS:
+        admins_list.discard(uid)
+        chiefs_list.discard(uid)
+        techs_list.discard(uid)
+
     admins_list.update(chiefs_list)
     admins_list.update(techs_list)
 
@@ -152,42 +166,60 @@ def load_roles():
     chiefs_list = set(map(int, load_json(CHIEFS_FILE, [])))
     techs_list = set(map(int, load_json(TECHS_FILE, [])))
 
+    # Владелец не должен быть обычным главным создателем.
     chiefs_list.discard(OWNER_ID)
     admins_list.discard(OWNER_ID)
 
+    # Владелец всегда входит в технический отдел.
     techs_list.add(OWNER_ID)
 
-    admins_list.update(techs_list)
+    # Удаляем принудительных игроков из всех ролей.
+    for uid in FORCED_PLAYERS:
+        admins_list.discard(uid)
+        chiefs_list.discard(uid)
+        techs_list.discard(uid)
+
     admins_list.update(chiefs_list)
+    admins_list.update(techs_list)
 
     save_roles()
 
 
 def is_chief(uid):
-    return uid in chiefs_list
+    return uid in chiefs_list and uid not in FORCED_PLAYERS
 
 
 def is_tech(uid):
-    return uid in techs_list
+    return uid in techs_list and uid not in FORCED_PLAYERS
 
 
 def has_full_access(uid):
+    if uid in FORCED_PLAYERS:
+        return False
+
     return (
-        uid in admins_list
+        uid == OWNER_ID
+        or uid in admins_list
         or uid in chiefs_list
         or uid in techs_list
     )
 
 
 def can_manage_staff(uid):
-    return is_chief(uid) or is_tech(uid)
+    return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
 
 
 def can_manage_maintenance(uid):
-    return is_chief(uid) or is_tech(uid)
+    return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
 
 
 def get_role(uid):
+    if uid in FORCED_PLAYERS:
+        return "👤 Игрок"
+
+    if uid == OWNER_ID:
+        return "👑 Владелец / Технический отдел"
+
     if is_chief(uid):
         return "👑 Главный создатель"
 
@@ -201,7 +233,7 @@ def get_role(uid):
 
 
 # ==========================================
-# ЗАГРУЗКА
+# ЗАГРУЗКА ДАННЫХ
 # ==========================================
 
 def load_users():
@@ -361,13 +393,14 @@ def get_staff_text():
     sections = [
         ("👑 ГЛАВНЫЙ СОЗДАТЕЛЬ", chiefs_list),
         ("🖥 ТЕХНИЧЕСКИЙ ОТДЕЛ", techs_list),
-        ("🛡 АДМИНИСТРАЦИЯ",
-         admins_list - chiefs_list - techs_list)
+        ("🛡 АДМИНИСТРАЦИЯ", admins_list - chiefs_list - techs_list)
     ]
 
     result = []
 
     for title, members in sections:
+        members = members - FORCED_PLAYERS
+
         if not members:
             continue
 
@@ -392,10 +425,9 @@ def show_staff(uid, admin=False):
         f"━━━━━━━━━━━━━━━━━━━━\n\n"
         f"{get_staff_text()}\n\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"👥 Всего сотрудников: {len(admins_list)}",
+        f"👥 Всего сотрудников: {len(admins_list - FORCED_PLAYERS)}",
         parse_mode="HTML",
-        reply_markup=staff_keyboard(uid) if admin
-        else get_player_keyboard()
+        reply_markup=staff_keyboard(uid) if admin else get_player_keyboard()
     )
 
 
@@ -525,8 +557,6 @@ def show_restrictions(uid):
 # КЛАВИАТУРЫ
 # ==========================================
 
-# ГЛАВНАЯ ПАНЕЛЬ
-
 def get_admin_keyboard(uid):
     markup = types.InlineKeyboardMarkup(row_width=2)
 
@@ -554,8 +584,6 @@ def get_admin_keyboard(uid):
 
     return markup
 
-
-# ПЕРСОНАЛ
 
 def staff_keyboard(uid):
     markup = types.InlineKeyboardMarkup(row_width=2)
@@ -611,8 +639,6 @@ def staff_keyboard(uid):
     return markup
 
 
-# ОБРАЩЕНИЯ
-
 def logs_keyboard():
     markup = types.InlineKeyboardMarkup(row_width=2)
 
@@ -643,8 +669,6 @@ def logs_keyboard():
 
     return markup
 
-
-# ОГРАНИЧЕНИЯ
 
 def restrictions_keyboard():
     markup = types.InlineKeyboardMarkup(row_width=2)
@@ -677,12 +701,8 @@ def restrictions_keyboard():
     return markup
 
 
-# НАСТРОЙКИ
-
 def settings_keyboard(uid):
     markup = types.InlineKeyboardMarkup(row_width=1)
-
-    # Кнопка видна только техотделу и главным создателям.
 
     if can_manage_maintenance(uid):
         markup.add(
@@ -702,8 +722,6 @@ def settings_keyboard(uid):
 
     return markup
 
-
-# ИГРОКИ: ТОЛЬКО INLINE-КНОПКИ
 
 def get_player_keyboard():
     markup = types.InlineKeyboardMarkup(row_width=2)
@@ -759,7 +777,7 @@ def run_web():
 
 
 # ==========================================
-# START
+# START И КОМАНДЫ
 # ==========================================
 
 @bot.message_handler(commands=["start"])
@@ -775,49 +793,91 @@ def handle_start(message):
     waiting_for_player_action.pop(uid, None)
     pending_restrictions.pop(uid, None)
 
-    # УДАЛЯЕМ СТАРУЮ НИЖНЮЮ КЛАВИАТУРУ
+    # Удаляем старую нижнюю клавиатуру.
     bot.send_message(
         uid,
         "Меню обновлено.",
         reply_markup=types.ReplyKeyboardRemove()
     )
 
-    if has_full_access(uid):
-        bot.send_message(
-            uid,
-            "<b>⚙️ ЦЕНТР УПРАВЛЕНИЯ</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            f"👤 {html.escape(message.from_user.first_name or 'Сотрудник')}\n"
-            f"🏷 Должность: <b>{get_role(uid)}</b>\n"
-            f"🕒 {current_time()} МСК\n"
-            f"🛠 Технические работы: "
-            f"{'🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'}\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "Выберите необходимый раздел.",
-            parse_mode="HTML",
-            reply_markup=get_admin_keyboard(uid)
-        )
+    # Принудительно определённый игрок всегда получает меню игрока.
+    if uid in FORCED_PLAYERS or not has_full_access(uid):
+        if maintenance_mode:
+            bot.send_message(
+                uid,
+                MAINTENANCE_TEXT,
+                parse_mode="HTML"
+            )
+            return
 
-        write_log(
-            "admin_action",
-            actor=user_info(message.from_user),
-            details={"action": "Открыл панель управления"}
-        )
+        player_menu(uid)
         return
 
-    if maintenance_mode:
-        bot.send_message(
-            uid,
-            MAINTENANCE_TEXT,
-            parse_mode="HTML"
-        )
+    bot.send_message(
+        uid,
+        "<b>⚙️ ЦЕНТР УПРАВЛЕНИЯ</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"👤 {html.escape(message.from_user.first_name or 'Сотрудник')}\n"
+        f"🏷 Должность: <b>{get_role(uid)}</b>\n"
+        f"🕒 {current_time()} МСК\n"
+        f"🛠 Технические работы: "
+        f"{'🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'}\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Выберите необходимый раздел.",
+        parse_mode="HTML",
+        reply_markup=get_admin_keyboard(uid)
+    )
+
+    write_log(
+        "admin_action",
+        actor=user_info(message.from_user),
+        details={"action": "Открыл панель управления"}
+    )
+
+
+@bot.message_handler(commands=["myrole"])
+def my_role_command(message):
+    uid = message.from_user.id
+
+    register_user(message.from_user)
+
+    bot.reply_to(
+        message,
+        f"👤 Ваша роль: <b>{get_role(uid)}</b>\n"
+        f"🆔 ID: <code>{uid}</code>",
+        parse_mode="HTML"
+    )
+
+
+@bot.message_handler(commands=["checkrole"])
+def check_role_command(message):
+    if message.from_user.id != OWNER_ID:
         return
 
-    player_menu(uid)
+    args = message.text.split()
+
+    if len(args) != 2 or not args[1].isdigit():
+        bot.reply_to(message, "Использование: /checkrole ID")
+        return
+
+    target_id = int(args[1])
+
+    result = (
+        f"🔎 <b>ПРОВЕРКА РОЛИ</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🆔 ID: <code>{target_id}</code>\n\n"
+        f"🛡 Администратор: {'Да' if target_id in admins_list else 'Нет'}\n"
+        f"👑 Главный создатель: {'Да' if target_id in chiefs_list else 'Нет'}\n"
+        f"🖥 Техотдел: {'Да' if target_id in techs_list else 'Нет'}\n\n"
+        f"🏷 Текущая роль: <b>{get_role(target_id)}</b>\n"
+        f"🔐 Полный доступ: {'Да' if has_full_access(target_id) else 'Нет'}"
+    )
+
+    bot.reply_to(message, result, parse_mode="HTML")
 
 
 # ==========================================
-# INLINE CALLBACKS
+# CALLBACKS
 # ==========================================
 
 @bot.callback_query_handler(func=lambda c: True)
@@ -829,16 +889,15 @@ def handle_callbacks(call):
 
     register_user(call.from_user)
 
-    # ======================================
+    # --------------------------------------
     # КНОПКИ ИГРОКОВ
-    # ======================================
+    # --------------------------------------
 
     if data in (
         "player_complaint",
         "player_question",
         "player_staff"
     ):
-
         if has_full_access(uid):
             bot.answer_callback_query(
                 call.id,
@@ -888,9 +947,9 @@ def handle_callbacks(call):
             )
             return
 
-    # ======================================
-    # ПРОВЕРКА ДОСТУПА АДМИНИСТРАЦИИ
-    # ======================================
+    # --------------------------------------
+    # ПРОВЕРКА АДМИНИСТРАТИВНОГО ДОСТУПА
+    # --------------------------------------
 
     if not has_full_access(uid):
         bot.answer_callback_query(
@@ -902,9 +961,9 @@ def handle_callbacks(call):
 
     bot.answer_callback_query(call.id)
 
-    # ======================================
+    # --------------------------------------
     # ГЛАВНОЕ МЕНЮ
-    # ======================================
+    # --------------------------------------
 
     if data == "admin_home":
         bot.send_message(
@@ -920,9 +979,9 @@ def handle_callbacks(call):
         )
         return
 
-    # ======================================
-    # РАЗДЕЛ ПЕРСОНАЛ
-    # ======================================
+    # --------------------------------------
+    # ПЕРСОНАЛ
+    # --------------------------------------
 
     if data == "section_staff":
         bot.send_message(
@@ -935,9 +994,9 @@ def handle_callbacks(call):
         )
         return
 
-    # ======================================
-    # РАЗДЕЛ ОБРАЩЕНИЙ
-    # ======================================
+    # --------------------------------------
+    # ОБРАЩЕНИЯ
+    # --------------------------------------
 
     if data == "section_logs":
         bot.send_message(
@@ -950,9 +1009,9 @@ def handle_callbacks(call):
         )
         return
 
-    # ======================================
-    # РАЗДЕЛ ОГРАНИЧЕНИЙ
-    # ======================================
+    # --------------------------------------
+    # ОГРАНИЧЕНИЯ
+    # --------------------------------------
 
     if data == "section_restrictions":
         bot.send_message(
@@ -965,9 +1024,9 @@ def handle_callbacks(call):
         )
         return
 
-    # ======================================
-    # РАЗДЕЛ НАСТРОЕК
-    # ======================================
+    # --------------------------------------
+    # НАСТРОЙКИ
+    # --------------------------------------
 
     if data == "section_settings":
         bot.send_message(
@@ -981,20 +1040,13 @@ def handle_callbacks(call):
         )
         return
 
-    # ======================================
+    # --------------------------------------
     # ТЕХНИЧЕСКИЕ РАБОТЫ
-    # ======================================
+    # --------------------------------------
 
     if data == "maintenance_toggle":
-
-        # ПОВТОРНАЯ ПРОВЕРКА ПРАВ НА СЕРВЕРЕ
-
         if not can_manage_maintenance(uid):
-            bot.answer_callback_query(
-                call.id,
-                "⛔ Только техотдел и главные создатели!",
-                show_alert=True
-            )
+            bot.send_message(uid, "⛔ Недостаточно прав.")
             return
 
         maintenance_mode = not maintenance_mode
@@ -1017,17 +1069,17 @@ def handle_callbacks(call):
         )
         return
 
-    # ======================================
+    # --------------------------------------
     # СОСТАВ СТАФФА
-    # ======================================
+    # --------------------------------------
 
     if data == "show_staff":
         show_staff(uid, admin=True)
         return
 
-    # ======================================
+    # --------------------------------------
     # ЛОГИ
-    # ======================================
+    # --------------------------------------
 
     if data == "logs_actions":
         show_logs(uid, "admin_action")
@@ -1047,9 +1099,9 @@ def handle_callbacks(call):
         )
         return
 
-    # ======================================
+    # --------------------------------------
     # УПРАВЛЕНИЕ РОЛЯМИ
-    # ======================================
+    # --------------------------------------
 
     role_actions = {
         "role_add": ("add", "Введите @username нового администратора."),
@@ -1061,13 +1113,8 @@ def handle_callbacks(call):
     }
 
     if data in role_actions:
-
         if not can_manage_staff(uid):
-            bot.answer_callback_query(
-                call.id,
-                "⛔ Недостаточно прав.",
-                show_alert=True
-            )
+            bot.send_message(uid, "⛔ Недостаточно прав.")
             return
 
         action, prompt = role_actions[data]
@@ -1083,9 +1130,9 @@ def handle_callbacks(call):
         )
         return
 
-    # ======================================
+    # --------------------------------------
     # ВЫДАЧА ОГРАНИЧЕНИЯ
-    # ======================================
+    # --------------------------------------
 
     if data == "restriction_add":
         waiting_for_admin_action[uid] = "restriction_target"
@@ -1114,14 +1161,15 @@ def handle_callbacks(call):
         show_restrictions(uid)
         return
 
-    # ======================================
+    # --------------------------------------
     # ВЫБОР ТИПА ОГРАНИЧЕНИЯ
-    # ======================================
+    # --------------------------------------
 
     if data.startswith("rscope_"):
         pending = pending_restrictions.get(uid)
 
         if not pending:
+            bot.send_message(uid, "Заявка на ограничение не найдена.")
             return
 
         scope = data.replace("rscope_", "")
@@ -1172,14 +1220,15 @@ def handle_callbacks(call):
         )
         return
 
-    # ======================================
+    # --------------------------------------
     # ВЫБОР СРОКА
-    # ======================================
+    # --------------------------------------
 
     if data.startswith("rduration_"):
         pending = pending_restrictions.get(uid)
 
         if not pending:
+            bot.send_message(uid, "Заявка на ограничение не найдена.")
             return
 
         value = data.replace("rduration_", "")
@@ -1198,18 +1247,14 @@ def handle_callbacks(call):
             return
 
         pending["duration"] = int(value)
-
         waiting_for_admin_action[uid] = "restriction_reason"
 
-        bot.send_message(
-            uid,
-            "📌 Теперь отправьте причину ограничения."
-        )
+        bot.send_message(uid, "📌 Теперь отправьте причину ограничения.")
         return
 
-    # ======================================
+    # --------------------------------------
     # ОТМЕНА ОГРАНИЧЕНИЯ
-    # ======================================
+    # --------------------------------------
 
     if data == "restriction_cancel":
         pending_restrictions.pop(uid, None)
@@ -1255,7 +1300,7 @@ def handle_admin_pm(message):
         bot.send_message(uid, "⚠️ Отправьте текст.")
         return
 
-    # ПОИСК
+    # ПОИСК ЛОГОВ
 
     if action == "search":
         if not text.isdigit():
@@ -1369,7 +1414,6 @@ def handle_admin_pm(message):
             return
 
         pending["duration"] = int(text) * 3600
-
         waiting_for_admin_action[uid] = "restriction_reason"
 
         bot.send_message(uid, "📌 Отправьте причину ограничения.")
@@ -1450,6 +1494,7 @@ def handle_admin_pm(message):
 
     if not can_manage_staff(uid):
         waiting_for_admin_action.pop(uid, None)
+        bot.send_message(uid, "⛔ Недостаточно прав.")
         return
 
     if not re.fullmatch(r"@?[A-Za-z0-9_]{5,32}", text):
@@ -1468,6 +1513,14 @@ def handle_admin_pm(message):
             "❌ Пользователь не найден.\n"
             "Он должен хотя бы один раз запустить бота через /start."
         )
+        return
+
+    if target_id in FORCED_PLAYERS:
+        bot.send_message(
+            uid,
+            "⛔ Этот пользователь закреплён как обычный игрок."
+        )
+        waiting_for_admin_action.pop(uid, None)
         return
 
     waiting_for_admin_action.pop(uid, None)
@@ -1593,9 +1646,14 @@ def handle_player_pm(message):
 
     register_user(message.from_user)
 
-    if message.text == "/cancel":
+    text = (message.text or "").strip()
+
+    if text.lower() == "/cancel":
         waiting_for_player_action.pop(uid, None)
         player_menu(uid)
+        return
+
+    if text.lower() in ("/start", "/myrole", "/checkrole"):
         return
 
     if maintenance_mode:
@@ -1605,8 +1663,6 @@ def handle_player_pm(message):
             parse_mode="HTML"
         )
         return
-
-    text = (message.text or "").strip()
 
     category = waiting_for_player_action.get(uid)
 
@@ -1770,7 +1826,7 @@ if __name__ == "__main__":
 
     if not TOKEN or TOKEN == "ВСТАВЬ_НОВЫЙ_ТОКЕН":
         raise RuntimeError(
-            "Укажите новый токен бота в BOT_TOKEN."
+            "Укажите новый токен бота в переменной BOT_TOKEN."
         )
 
     Thread(target=run_web, daemon=True).start()
@@ -1781,10 +1837,12 @@ if __name__ == "__main__":
     print("Главные создатели:", chiefs_list)
     print("Технический отдел:", techs_list)
     print("Администраторы:", admins_list)
+    print("Принудительные игроки:", FORCED_PLAYERS)
     print("Технические работы:", maintenance_mode)
     print("================================")
 
     bot.infinity_polling(
         timeout=10,
-        long_polling_timeout=5
+        long_polling_timeout=5,
+        skip_pending=True
     )
