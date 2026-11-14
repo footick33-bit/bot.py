@@ -78,7 +78,10 @@ waiting_for_player_action = {}
 pending_restrictions = {}
 active_games = {}
 
+# РЕЖИМЫ
 maintenance_mode = False
+sleep_mode = False 
+moderation_enabled = True  # НОВОЕ: Глобальный выключатель варнов/мутов
 
 def load_json(filename, default):
     try:
@@ -128,7 +131,6 @@ def save_roles():
     admins_list.discard(OWNER_ID)
     chiefs_list.discard(OWNER_ID)
     
-    # Жестко закрепляем роли
     chiefs_list.update(FORCED_CHIEFS)
     admins_list.update(FORCED_ADMINS)
 
@@ -183,6 +185,9 @@ def can_edit_rules(uid):
     return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
 
 def can_give_warns(uid):
+    # Если глобальный выключатель выключен - никто не может
+    if not moderation_enabled:
+        return False
     return uid == OWNER_ID or is_chief(uid) or uid in admins_list
 
 def get_role(uid):
@@ -359,12 +364,18 @@ def player_rules_keyboard():
     return markup
 
 def save_settings():
-    save_json(SETTINGS_FILE, {"maintenance": maintenance_mode})
+    save_json(SETTINGS_FILE, {
+        "maintenance": maintenance_mode, 
+        "sleep": sleep_mode,
+        "moderation": moderation_enabled
+    })
 
 def load_settings():
-    global maintenance_mode
+    global maintenance_mode, sleep_mode, moderation_enabled
     settings = load_json(SETTINGS_FILE, {})
     maintenance_mode = settings.get("maintenance", False)
+    sleep_mode = settings.get("sleep", False)
+    moderation_enabled = settings.get("moderation", True)
 
 # ==================================================
 # ОГРАНИЧЕНИЯ И ВАРНЫ
@@ -522,10 +533,25 @@ def restrictions_keyboard():
 
 def settings_keyboard():
     markup = types.InlineKeyboardMarkup()
+    
+    # Кнопка тех. работ
     markup.add(types.InlineKeyboardButton(
         "🛠 Технические работы: " + ("ВКЛ" if maintenance_mode else "ВЫКЛ"),
         callback_data="maintenance_toggle"
     ))
+    
+    # Кнопка спящего режима
+    markup.add(types.InlineKeyboardButton(
+        "💤 Отключить бота" if not sleep_mode else "▶️ Включить бота",
+        callback_data="sleep_toggle"
+    ))
+    
+    # Кнопка модерации (варны/муты)
+    markup.add(types.InlineKeyboardButton(
+        "⚖️ Команды модерации: " + ("ВКЛ" if moderation_enabled else "ВЫКЛ"),
+        callback_data="moderation_toggle"
+    ))
+    
     markup.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
     return markup
 
@@ -581,6 +607,8 @@ def admin_menu(uid):
         f"🕒 {current_time()} МСК\n"
         f"🛠 Технические работы: "
         f"{'🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'}\n"
+        f"💤 Спящий режим: {'🔴 ВКЛ' if sleep_mode else '🟢 ВЫКЛ'}\n"
+        f"⚖️ Модерация (варны/муты): {'🔴 ВКЛ' if moderation_enabled else '🟢 ВЫКЛ'}\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "Выберите необходимый раздел.",
         parse_mode="HTML",
@@ -622,11 +650,22 @@ load_settings()
 
 @bot.message_handler(commands=["start"])
 def start(message):
+    global sleep_mode
     if message.chat.type != "private":
         return
+        
     uid = message.from_user.id
     register_user(message.from_user)
     
+    # Если бот в спящем режиме, он просыпается только если пишет владелец
+    if sleep_mode and uid != OWNER_ID:
+        return
+        
+    if sleep_mode and uid == OWNER_ID:
+        sleep_mode = False
+        save_settings()
+        bot.send_message(uid, "▶️ <b>Бот успешно включен!</b>", parse_mode="HTML")
+
     waiting_for_admin_action.pop(uid, None)
     waiting_for_player_action.pop(uid, None)
     pending_restrictions.pop(uid, None)
@@ -641,24 +680,32 @@ def start(message):
 
 @bot.message_handler(commands=["myrole"])
 def myrole(message):
+    if sleep_mode: return
     register_user(message.from_user)
     bot.reply_to(message, f"🏷 Ваша роль: <b>{get_role(message.from_user.id)}</b>\n🆔 <code>{message.from_user.id}</code>", parse_mode="HTML")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "команды")
 def group_word_commands(message):
+    if sleep_mode: return
+    
     text = (
         "🤖 <b>ДОСТУПНЫЕ КОМАНДЫ НА ЭТОМ СЕРВЕРЕ</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "🎲 <b>угадай</b> (или <b>число</b>) — запустить игру «Угадай число».\n"
         "📊 <b>варны</b> — показать ваши активные предупреждения.\n\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "🛡 <i>Команды администрации (только ответом на сообщение):</i>\n"
-        "🔨 <b>варн Причина</b> — выдать предупреждение.\n"
-        "🔧 <b>снять варн</b> — снять все варны.\n"
-        "🔇 <b>мут 1ч Причина</b> — выдать мут (м/ч/д).\n"
-        "🔊 <b>снять мут</b> — снять ограничения.\n\n"
-        "📝 <i>Остальные команды доступны в ЛС бота.</i>"
     )
+    
+    if moderation_enabled:
+        text += (
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "🛡 <i>Команды администрации (только ответом на сообщение):</i>\n"
+            "🔨 <b>варн Причина</b> — выдать предупреждение.\n"
+            "🔧 <b>снять варн</b> — снять все варны.\n"
+            "🔇 <b>мут 1ч Причина</b> — выдать мут (м/ч/д).\n"
+            "🔊 <b>снять мут</b> — снять ограничения.\n\n"
+        )
+    
+    text += "📝 <i>Остальные команды доступны в ЛС бота.</i>"
     
     markup = types.InlineKeyboardMarkup()
     markup.add(
@@ -681,7 +728,10 @@ def group_word_commands(message):
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("варн"))
 def give_warn(message):
+    if sleep_mode: return
     if not can_give_warns(message.from_user.id):
+        if not moderation_enabled:
+            bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
         return
         
     if not message.reply_to_message:
@@ -739,7 +789,10 @@ def give_warn(message):
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "снять варн")
 def remove_warn(message):
+    if sleep_mode: return
     if not can_give_warns(message.from_user.id):
+        if not moderation_enabled:
+            bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
         return
         
     if not message.reply_to_message:
@@ -763,6 +816,8 @@ def remove_warn(message):
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and (m.text.lower() == "варны" or m.text.lower().startswith("варны ")))
 def check_warns(message):
+    if sleep_mode: return
+    
     if message.reply_to_message:
         target_user = message.reply_to_message.from_user
         target_id = target_user.id
@@ -793,7 +848,10 @@ def check_warns(message):
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("мут "))
 def give_mute(message):
+    if sleep_mode: return
     if not can_give_warns(message.from_user.id):
+        if not moderation_enabled:
+            bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
         return
         
     if not message.reply_to_message:
@@ -848,7 +906,10 @@ def give_mute(message):
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "снять мут")
 def remove_mute(message):
+    if sleep_mode: return
     if not can_give_warns(message.from_user.id):
+        if not moderation_enabled:
+            bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
         return
         
     if not message.reply_to_message:
@@ -874,10 +935,13 @@ def remove_mute(message):
 
 @bot.callback_query_handler(func=lambda call: True)
 def callbacks(call):
-    global maintenance_mode
+    global maintenance_mode, sleep_mode, moderation_enabled
     uid = call.from_user.id
     data = call.data
     register_user(call.from_user)
+    
+    if sleep_mode and uid != OWNER_ID:
+        return
 
     # 1. КНОПКИ ИГРОКОВ
     player_buttons = {
@@ -1111,7 +1175,7 @@ def callbacks(call):
         bot.send_message(uid, "❌ Действие отменено.")
         return
 
-    # 9. ТЕХ. РАБОТЫ
+    # 9. НАСТРОЙКИ И РЕЖИМЫ
     if data == "maintenance_toggle":
         if not can_manage_maintenance(uid):
             bot.send_message(uid, "⛔ Нет доступа.")
@@ -1120,6 +1184,26 @@ def callbacks(call):
         save_settings()
         log_admin_action(call.from_user, "Изменил режим тех. работ", {"enabled": maintenance_mode})
         bot.send_message(uid, "🛠 Технические работы: " + ("🔴 ВКЛЮЧЕНЫ" if maintenance_mode else "🟢 ВЫКЛЮЧЕНЫ"), reply_markup=settings_keyboard())
+        return
+
+    if data == "sleep_toggle":
+        if not can_manage_maintenance(uid):
+            bot.send_message(uid, "⛔ Нет доступа.")
+            return
+        sleep_mode = not sleep_mode
+        save_settings()
+        log_admin_action(call.from_user, "Изменил спящий режим", {"enabled": sleep_mode})
+        bot.send_message(uid, "💤 Спящий режим: " + ("🔴 ВКЛЮЧЕН (бот молчит)" if sleep_mode else "🟢 ВЫКЛЮЧЕН (бот работает)"), reply_markup=settings_keyboard())
+        return
+
+    if data == "moderation_toggle":
+        if not can_manage_maintenance(uid):
+            bot.send_message(uid, "⛔ Нет доступа.")
+            return
+        moderation_enabled = not moderation_enabled
+        save_settings()
+        log_admin_action(call.from_user, "Изменил режим модерации", {"enabled": moderation_enabled})
+        bot.send_message(uid, "⚖️ Команды модерации: " + ("🔴 ВКЛЮЧЕНЫ (варны/муты работают)" if moderation_enabled else "🟢 ВЫКЛЮЧЕНЫ (варны/муты заблокированы)"), reply_markup=settings_keyboard())
         return
 
     if data == "show_staff":
@@ -1132,6 +1216,7 @@ def callbacks(call):
 
 @bot.message_handler(chat_types=["private"], func=lambda m: has_full_access(m.from_user.id), content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation"])
 def admin_messages(message):
+    if sleep_mode: return
     uid = message.from_user.id
     register_user(message.from_user)
     text = (message.text or "").strip()
@@ -1318,6 +1403,7 @@ def admin_messages(message):
 
 @bot.message_handler(chat_types=["private"], content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation", "video_note", "contact", "location"])
 def player_messages(message):
+    if sleep_mode: return
     uid = message.from_user.id
     text = (message.text or "").strip()
 
@@ -1409,6 +1495,7 @@ def player_messages(message):
 
 @bot.message_handler(func=lambda m: m.chat.id == ADMIN_CHAT_ID, content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation"])
 def admin_group_reply(message):
+    if sleep_mode: return
     if not message.reply_to_message or not message.from_user or not has_full_access(message.from_user.id):
         return
     original = message.reply_to_message.text or message.reply_to_message.caption or ""
@@ -1426,63 +1513,4 @@ def admin_group_reply(message):
 # ИГРА "УГАДАЙ ЧИСЛО" (2 ЭТАП)
 # ==================================================
 
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["угадай", "число"])
-def start_guess_game(message):
-    if maintenance_mode:
-        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
-        return
-        
-    chat_id = message.chat.id
-    
-    if chat_id in active_games:
-        bot.reply_to(message, "⚠️ Игра уже идет! Попробуйте угадать текущее число.")
-        return
-        
-    secret_number = random.randint(1, 100)
-    active_games[chat_id] = secret_number
-    
-    bot.reply_to(
-        message,
-        "🎲 <b>ИГРА «УГАДАЙ ЧИСЛО»</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "Я загадал число от <b>1 до 100</b>.\n"
-        "Пишите свои варианты в чат!\n\n"
-        "<i>Я буду подсказывать: «Больше» или «Меньше».</i>",
-        parse_mode="HTML"
-    )
-
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.chat.id in active_games and m.text and m.text.isdigit())
-def check_guess(message):
-    if maintenance_mode:
-        return
-        
-    chat_id = message.chat.id
-    guess = int(message.text)
-    secret_number = active_games[chat_id]
-    
-    if guess < 1 or guess > 100:
-        return
-        
-    if guess < secret_number:
-        bot.reply_to(message, f"📉 Число <b>больше</b>, чем {guess}.", parse_mode="HTML")
-    elif guess > secret_number:
-        bot.reply_to(message, f"📈 Число <b>меньше</b>, чем {guess}.", parse_mode="HTML")
-    else:
-        del active_games[chat_id]
-        winner_name = html.escape(message.from_user.first_name or "Игрок")
-        
-        bot.reply_to(
-            message,
-            f"🎉 <b>ПОБЕДА!</b> 🎉\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"👤 {winner_name} угадал(а) число <b>{secret_number}</b>!\n"
-            f"🏆 Поздравляем!",
-            parse_mode="HTML"
-        )
-
-if __name__ == "__main__":
-    if not TOKEN:
-        print("ОШИБКА: Переменная BOT_TOKEN не установлена на Render!")
-    else:
-        Thread(target=run_web, daemon=True).start()
-        bot.infinity_polling(timeout=10, long_polling_timeout=5, skip_pending=True)
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"]
