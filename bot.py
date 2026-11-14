@@ -21,7 +21,8 @@ OWNER_ID = 5267430956
 ADMIN_CHAT_ID = -1003924225569
 COMPLAINTS_TOPIC_ID = 214
 
-FORCED_PLAYERS = {9026071816}
+# Убрали FORCED_PLAYERS, теперь всем можно выдавать роли
+FORCED_PLAYERS = set()
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 
@@ -640,7 +641,6 @@ def callbacks(call):
     }
 
     if data in player_buttons or data in ("player_staff", "player_rules"):
-        # Если это админ и он жмет кнопки игрока (кроме стаффа)
         if has_full_access(uid):
             if data == "player_idea":
                 bot.answer_callback_query(call.id, "Пока что не работает для админов, только для игроков", show_alert=True)
@@ -880,18 +880,14 @@ def admin_messages(message):
         bot.send_message(uid, "❌ Действие отменено.")
         return
 
-    # Если админ ждет ввода данных (роль, мут, идея и т.д.) - пропускаем!
-    if waiting_for_admin_action.get(uid) or waiting_for_player_action.get(uid):
-        pass
-    else:
-        return
-
-    if message.content_type != "text":
-        bot.send_message(uid, "⚠️ Отправьте текст.")
+    if waiting_for_player_action.get(uid):
         return
 
     action = waiting_for_admin_action.get(uid)
     if not action:
+        return
+    if message.content_type != "text":
+        bot.send_message(uid, "⚠️ Отправьте текст.")
         return
 
     if action == "rules_edit":
@@ -984,9 +980,18 @@ def admin_messages(message):
         return
 
     target_id = find_user(text)
+    
+    # УЛУЧШЕННОЕ СООБЩЕНИЕ, ЕСЛИ ПОЛЬЗОВАТЕЛЬ НЕ НАЙДЕН
     if target_id is None:
-        bot.send_message(uid, "❌ Пользователь не найден. Введите Telegram ID или @username.")
+        bot.send_message(
+            uid, 
+            "❌ <b>Пользователь не найден.</b>\n\n"
+            "Возможно, он ни разу не писал боту. Попросите его зайти в бота, нажать <code>/start</code> и написать <code>/myrole</code>, чтобы узнать его цифровой ID.\n\n"
+            "Затем введите этот цифровой ID (без @).",
+            parse_mode="HTML"
+        )
         return
+        
     if target_id == OWNER_ID:
         bot.send_message(uid, "⛔ Нельзя изменить роль основного владельца.")
         waiting_for_admin_action.pop(uid, None)
