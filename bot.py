@@ -1193,6 +1193,10 @@ def admin_group_reply(message):
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["угадай", "число"])
 def start_guess_game(message):
+    if maintenance_mode:
+        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
+        return
+        
     chat_id = message.chat.id
     
     if chat_id in active_games:
@@ -1214,6 +1218,9 @@ def start_guess_game(message):
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.chat.id in active_games and m.text and m.text.isdigit())
 def check_guess(message):
+    if maintenance_mode:
+        return
+        
     chat_id = message.chat.id
     guess = int(message.text)
     secret_number = active_games[chat_id]
@@ -1234,7 +1241,7 @@ def check_guess(message):
             f"🎉 <b>ПОБЕДА!</b> 🎉\n"
             f"━━━━━━━━━━━━━━━━━━━━\n"
             f"👤 {winner_name} угадал(а) число <b>{secret_number}</b>!\n"
-            f"🏆 Поздравляем с титулом «Экстрасенс дня»!",
+            f"🏆 Поздравляем!",
             parse_mode="HTML"
         )
 
