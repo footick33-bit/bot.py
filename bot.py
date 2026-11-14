@@ -24,8 +24,8 @@ COMPLAINTS_TOPIC_ID = 936
 
 # ЗАКРЕПЛЕННЫЕ РОЛИ (НЕ СБРАСЫВАЮТСЯ ПРИ ОБНОВЛЕНИИ)
 FORCED_PLAYERS = set()
-FORCED_CHIEFS = {6082286875}     # Твой Главный создатель
-FORCED_ADMINS = {2053473368}     # Твой постоянный Администратор
+FORCED_CHIEFS = {6082286875}     # Главный создатель (не попадает под тех. работы)
+FORCED_ADMINS = {2053473368}     # Постоянный админ
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 
@@ -81,7 +81,7 @@ active_games = {}
 # РЕЖИМЫ
 maintenance_mode = False
 sleep_mode = False 
-moderation_enabled = True  # Глобальный выключатель варнов/мутов
+moderation_enabled = True 
 
 def load_json(filename, default):
     try:
@@ -655,15 +655,14 @@ def start(message):
     
     if sleep_mode:
         if uid == OWNER_ID:
-            # Владелец может разбудить бота командой /start
             sleep_mode = False
             save_settings()
             bot.send_message(uid, "▶️ <b>Бот успешно включен!</b>", parse_mode="HTML")
         else:
             return
             
-    if maintenance_mode:
-        # Если включены тех. работы, бот блокирует всех
+    # ВАЖНО: Владелец и Главный создатель не блокируются тех.работами
+    if maintenance_mode and uid != OWNER_ID and not is_chief(uid):
         bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
         return
 
@@ -679,7 +678,7 @@ def start(message):
 @bot.message_handler(commands=["myrole"])
 def myrole(message):
     if sleep_mode: return
-    if maintenance_mode: return
+    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id): return
     register_user(message.from_user)
     bot.reply_to(message, f"🏷 Ваша роль: <b>{get_role(message.from_user.id)}</b>\n🆔 <code>{message.from_user.id}</code>", parse_mode="HTML")
 
@@ -694,17 +693,17 @@ def group_word_commands(message):
         "🤖 <b>ДОСТУПНЫЕ КОМАНДЫ НА ЭТОМ СЕРВЕРЕ</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "🎲 <b>угадай</b> (или <b>число</b>) — запустить игру «Угадай число».\n"
-        "📊 <b>варны</b> — показать ваши активные предупреждения.\n\n"
+        "📊 <b>warns</b> — показать ваши активные предупреждения.\n\n"
     )
     
     if moderation_enabled:
         text += (
             "━━━━━━━━━━━━━━━━━━━━\n"
             "🛡 <i>Команды администрации (только ответом на сообщение):</i>\n"
-            "🔨 <b>варн Причина</b> — выдать предупреждение.\n"
-            "🔧 <b>снять варн</b> — снять все варны.\n"
-            "🔇 <b>мут 1ч Причина</b> — выдать мут (м/ч/д).\n"
-            "🔊 <b>снять мут</b> — снять ограничения.\n\n"
+            "🔨 <b>warn Причина</b> — выдать предупреждение.\n"
+            "🔧 <b>unwarn</b> — снять все варны.\n"
+            "🔇 <b>mute 1ч Причина</b> — выдать мут (м/ч/д).\n"
+            "🔊 <b>unmute</b> — снять ограничения.\n\n"
         )
     
     text += "📝 <i>Остальные команды доступны в ЛС бота.</i>"
@@ -725,22 +724,20 @@ def group_word_commands(message):
     )
 
 # ==================================================
-# СИСТЕМА ВАРНОВ И МУТОВ (В ЧАТЕ, ТОЛЬКО ОТВЕТОМ)
+# СИСТЕМА ВАРНОВ И МУТОВ (АНГЛИЙСКИЕ КОМАНДЫ)
 # ==================================================
 
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("варн"))
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("warn"))
 def give_warn(message):
     if sleep_mode: return
-    if maintenance_mode:
-        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
-        return
+    if maintenance_mode: return
     if not can_give_warns(message.from_user.id):
         if not moderation_enabled:
             bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
         return
         
     if not message.reply_to_message:
-        bot.reply_to(message, "❌ Чтобы выдать варн, ответьте на сообщение нарушителя и напишите: <code>варн Причина</code>", parse_mode="HTML")
+        bot.reply_to(message, "❌ Чтобы выдать warn, ответьте на сообщение нарушителя и напишите: <code>warn Причина</code>", parse_mode="HTML")
         return
         
     target_user = message.reply_to_message.from_user
@@ -792,19 +789,17 @@ def give_warn(message):
         
     bot.reply_to(message, text, parse_mode="HTML")
 
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "снять варн")
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "unwarn")
 def remove_warn(message):
     if sleep_mode: return
-    if maintenance_mode:
-        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
-        return
+    if maintenance_mode: return
     if not can_give_warns(message.from_user.id):
         if not moderation_enabled:
             bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
         return
         
     if not message.reply_to_message:
-        bot.reply_to(message, "❌ Чтобы снять варны, ответьте на сообщение нарушителя и напишите: <code>снять варн</code>", parse_mode="HTML")
+        bot.reply_to(message, "❌ Чтобы снять варны, ответьте на сообщение нарушителя и напишите: <code>unwarn</code>", parse_mode="HTML")
         return
         
     target_user = message.reply_to_message.from_user
@@ -822,12 +817,10 @@ def remove_warn(message):
     else:
         bot.reply_to(message, "ℹ️ У этого пользователя нет активных варнов.")
 
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and (m.text.lower() == "варны" or m.text.lower().startswith("варны ")))
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and (m.text.lower() == "warns" or m.text.lower().startswith("warns ")))
 def check_warns(message):
     if sleep_mode: return
-    if maintenance_mode:
-        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
-        return
+    if maintenance_mode: return
     
     if message.reply_to_message:
         target_user = message.reply_to_message.from_user
@@ -857,19 +850,17 @@ def check_warns(message):
         
     bot.reply_to(message, text, parse_mode="HTML")
 
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("мут "))
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("mute "))
 def give_mute(message):
     if sleep_mode: return
-    if maintenance_mode:
-        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
-        return
+    if maintenance_mode: return
     if not can_give_warns(message.from_user.id):
         if not moderation_enabled:
             bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
         return
         
     if not message.reply_to_message:
-        bot.reply_to(message, "❌ Чтобы выдать мут, ответьте на сообщение нарушителя и напишите: <code>мут 1ч Причина</code>", parse_mode="HTML")
+        bot.reply_to(message, "❌ Чтобы выдать mute, ответьте на сообщение нарушителя и напишите: <code>mute 1ч Причина</code>", parse_mode="HTML")
         return
         
     target_user = message.reply_to_message.from_user
@@ -878,7 +869,7 @@ def give_mute(message):
     
     args = message.text.split(maxsplit=2)
     if len(args) < 2:
-        bot.reply_to(message, "❌ Используйте: ответ + <code>мут 1ч Причина</code>", parse_mode="HTML")
+        bot.reply_to(message, "❌ Используйте: ответ + <code>mute 1ч Причина</code>", parse_mode="HTML")
         return
         
     time_str = args[1].lower()
@@ -918,19 +909,17 @@ def give_mute(message):
     except:
         pass
 
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "снять мут")
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "unmute")
 def remove_mute(message):
     if sleep_mode: return
-    if maintenance_mode:
-        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
-        return
+    if maintenance_mode: return
     if not can_give_warns(message.from_user.id):
         if not moderation_enabled:
             bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
         return
         
     if not message.reply_to_message:
-        bot.reply_to(message, "❌ Чтобы снять мут, ответьте на сообщение нарушителя и напишите: <code>снять мут</code>", parse_mode="HTML")
+        bot.reply_to(message, "❌ Чтобы снять мут, ответьте на сообщение нарушителя и напишите: <code>unmute</code>", parse_mode="HTML")
         return
         
     target_user = message.reply_to_message.from_user
@@ -970,8 +959,7 @@ def callbacks(call):
     }
 
     if data in player_buttons or data in ("player_staff", "player_rules"):
-        if maintenance_mode:
-            # Тех работы блокируют всех
+        if maintenance_mode and uid != OWNER_ID and not is_chief(uid):
             bot.answer_callback_query(call.id)
             bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
             return
@@ -1010,8 +998,8 @@ def callbacks(call):
         bot.answer_callback_query(call.id, "⛔ Нет доступа.", show_alert=True)
         return
 
-    # ПРИ ТЕХ РАБОТАХ АДМИНАМ ТОЖЕ БЛОКИРУЕМ КНОПКИ
-    if maintenance_mode and data != "maintenance_toggle":
+    # АДМИНАМ ТОЖЕ БЛОКИРУЕМ КНОПКИ ПРИ ТЕХ РАБОТАХ
+    if maintenance_mode and uid != OWNER_ID and not is_chief(uid) and data != "maintenance_toggle":
         bot.answer_callback_query(call.id)
         bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
         return
@@ -1245,9 +1233,7 @@ def callbacks(call):
 @bot.message_handler(chat_types=["private"], func=lambda m: has_full_access(m.from_user.id), content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation"])
 def admin_messages(message):
     if sleep_mode: return
-    if maintenance_mode: 
-        bot.send_message(message.from_user.id, get_maintenance_text(), parse_mode="HTML")
-        return
+    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id): return
         
     uid = message.from_user.id
     register_user(message.from_user)
@@ -1436,7 +1422,7 @@ def admin_messages(message):
 @bot.message_handler(chat_types=["private"], content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation", "video_note", "contact", "location"])
 def player_messages(message):
     if sleep_mode: return
-    if maintenance_mode:
+    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id):
         bot.send_message(message.from_user.id, get_maintenance_text(), parse_mode="HTML")
         return
         
