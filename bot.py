@@ -15,7 +15,7 @@ from flask import Flask
 # НАСТРОЙКИ
 # ==================================================
 
-TOKEN = os.getenv("9027176899:AAFENGMTAR1RJ2ACZ4CiwuGSc81vJB5mLu4")
+TOKEN = os.getenv("BOT_TOKEN") 
 
 OWNER_ID = 5267430956
 ADMIN_CHAT_ID = -1003924225569
