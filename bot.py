@@ -24,7 +24,7 @@ COMPLAINTS_TOPIC_ID = 936
 
 # ЗАКРЕПЛЕННЫЕ РОЛИ
 FORCED_PLAYERS = set()
-FORCED_CHIEFS = {6082286875}  # Твой закрепленный Главный создатель
+FORCED_CHIEFS = {6082286875}
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 
@@ -58,6 +58,7 @@ RESTRICTIONS_FILE = path("restrictions.json")
 SETTINGS_FILE = path("settings.json")
 LOGS_FILE = path("logs.jsonl")
 RULES_FILE = path("rules.json")
+WARNS_FILE = path("warns.json")
 
 # ==================================================
 # ДАННЫЕ
@@ -69,6 +70,7 @@ techs_list = set()
 
 users = {}
 restrictions = {}
+warns = {}
 
 waiting_for_admin_action = {}
 waiting_for_player_action = {}
@@ -90,6 +92,13 @@ def save_json(filename, data):
         with open(temporary, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=4)
         os.replace(temporary, filename)
+
+def load_warns():
+    global warns
+    warns = load_json(WARNS_FILE, {})
+
+def save_warns():
+    save_json(WARNS_FILE, warns)
 
 # ==================================================
 # ВРЕМЯ
@@ -141,7 +150,6 @@ def load_roles():
             pass
 
     techs_list.add(OWNER_ID)
-    # Жестко закрепляем Главного создателя при загрузке
     chiefs_list.update(FORCED_CHIEFS)
     save_roles()
 
@@ -170,6 +178,9 @@ def can_manage_restrictions(uid):
 
 def can_edit_rules(uid):
     return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
+
+def can_give_warns(uid):
+    return uid == OWNER_ID or is_chief(uid) or uid in admins_list
 
 def get_role(uid):
     if uid == OWNER_ID:
@@ -353,7 +364,7 @@ def load_settings():
     maintenance_mode = settings.get("maintenance", False)
 
 # ==================================================
-# ОГРАНИЧЕНИЯ
+# ОГРАНИЧЕНИЯ И ВАРНЫ
 # ==================================================
 
 def load_restrictions():
@@ -422,6 +433,16 @@ def show_restrictions(uid):
         "━━━━━━━━━━━━━━━━━━━━\n\n" + "\n\n".join(result[:30]),
         parse_mode="HTML"
     )
+
+def get_user_warns(target_id):
+    uid_str = str(target_id)
+    if uid_str not in warns:
+        return []
+    now = int(time.time())
+    valid_warns = [w for w in warns[uid_str] if int(w["until"]) > now]
+    warns[uid_str] = valid_warns
+    save_warns()
+    return valid_warns
 
 # ==================================================
 # КЛАВИАТУРЫ
@@ -589,6 +610,7 @@ def run_web():
 users = load_json(USERS_FILE, {})
 load_roles()
 load_restrictions()
+load_warns()
 load_settings()
 
 # ==================================================
@@ -625,8 +647,10 @@ def group_word_commands(message):
         "🤖 <b>ДОСТУПНЫЕ КОМАНДЫ НА ЭТОМ СЕРВЕРЕ</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "🎲 <b>угадай</b> (или <b>число</b>) — запустить игру «Угадай число».\n"
-        "<i>(Просто пишите числа в чат, чтобы попробовать угадать)</i>\n\n"
+        "📊 <b>варны</b> — показать ваши активные предупреждения.\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
+        "🛡 <i>Команды администрации:</i>\n"
+        "🔨 <b>варн @username Причина</b> — выдать предупреждение.\n\n"
         "📝 <i>Остальные команды (жалобы, идеи, правила) доступны в личных сообщениях бота.</i>"
     )
     
@@ -644,6 +668,110 @@ def group_word_commands(message):
         parse_mode="HTML",
         reply_markup=markup
     )
+
+# ==================================================
+# СИСТЕМА ВАРНОВ
+# ==================================================
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("варн "))
+def give_warn(message):
+    if not can_give_warns(message.from_user.id):
+        return
+        
+    args = message.text.split(maxsplit=2)
+    if len(args) < 3:
+        bot.reply_to(message, "❌ Используйте: <code>варн @username Причина</code> или <code>варн ID Причина</code>", parse_mode="HTML")
+        return
+        
+    target_input = args[1]
+    reason = args[2]
+    
+    target_id = find_user(target_input)
+    if target_id is None:
+        bot.reply_to(message, "❌ Пользователь не найден. Он должен хотя бы раз написать в чат или боту.")
+        return
+        
+    if target_id == OWNER_ID or is_chief(target_id) or target_id in admins_list:
+        bot.reply_to(message, "⛔ Нельзя выдавать варны администрации!")
+        return
+        
+    user_warns = get_user_warns(target_id)
+    now = int(time.time())
+    
+    # Если уже 3 варна и они активны - даем бан
+    if len(user_warns) >= 3:
+        bot.reply_to(message, f"⛔ У пользователя уже 3 варна. Он уже забанен.")
+        return
+
+    # Выдаем новый варн
+    user_warns.append({
+        "reason": reason,
+        "date": now,
+        "until": now + (7 * 24 * 60 * 60), # 7 дней
+        "admin_id": message.from_user.id
+    })
+    
+    warns[str(target_id)] = user_warns
+    save_warns()
+    
+    count = len(user_warns)
+    
+    text = (
+        f"⚠️ <b>ВЫДАНО ПРЕДУПРЕЖДЕНИЕ</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"👤 Нарушитель: <b>{html.escape(get_name(target_id))}</b>\n"
+        f"🆔 ID: <code>{target_id}</code>\n"
+        f"📌 Причина: {html.escape(reason)}\n"
+        f"📊 Всего варнов: <b>{count}/3</b>\n"
+        f"⏳ Истекает: через 7 дней\n"
+    )
+    
+    if count >= 3:
+        # Блокируем все обращения и игры для него
+        apply_restriction(target_id, "all", 30 * 24 * 60 * 60, "3 предупреждения", message.from_user.id)
+        text += (
+            f"\n🚫 <b>ПОЛЬЗОВАТЕЛЬ ЗАБАНЕН НА 1 МЕСЯЦ (30 дней)!</b>\n"
+            f"<i>Достигнут лимит в 3 варна.</i>"
+        )
+        
+    bot.reply_to(message, text, parse_mode="HTML")
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and (m.text.lower() == "варны" or m.text.lower().startswith("варны ")))
+def check_warns(message):
+    text_input = message.text.split(maxsplit=1)
+    target_id = None
+    
+    if len(text_input) > 1:
+        target_id = find_user(text_input[1])
+        if not target_id:
+            bot.reply_to(message, "❌ Пользователь не найден.")
+            return
+    else:
+        # Если ответили на сообщение
+        if message.reply_to_message:
+            target_id = message.reply_to_message.from_user.id
+        else:
+            target_id = message.from_user.id
+
+    user_warns = get_user_warns(target_id)
+    
+    if not user_warns:
+        bot.reply_to(message, f"✅ У пользователя {html.escape(get_name(target_id))} нет активных предупреждений.", parse_mode="HTML")
+        return
+        
+    text = f"📊 <b>ПРЕДУПРЕЖДЕНИЯ: {html.escape(get_name(target_id))}</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+    
+    for i, warn in enumerate(user_warns, 1):
+        text += (
+            f"{i}. 📌 {html.escape(warn['reason'])}\n"
+            f"   ⏳ Сгорит: {format_time(warn['until'])} МСК\n"
+        )
+        
+    text += f"\n🔴 Всего: <b>{len(user_warns)}/3</b>"
+    if len(user_warns) >= 3:
+        text += " (Забанен на месяц)"
+        
+    bot.reply_to(message, text, parse_mode="HTML")
 
 # ==================================================
 # CALLBACKS (КНОПКИ)
@@ -815,9 +943,9 @@ def callbacks(call):
     if data == "chiefs_delete_yes":
         if uid != OWNER_ID:
             return
-        removed = list(chiefs_list - FORCED_CHIEFS)  # Не трогаем закрепленных!
+        removed = list(chiefs_list - FORCED_CHIEFS)
         chiefs_list.clear()
-        chiefs_list.update(FORCED_CHIEFS)  # Возвращаем закрепленных
+        chiefs_list.update(FORCED_CHIEFS)
         save_roles()
         log_admin_action(call.from_user, "Удалил всех главных создателей", {"removed_ids": removed})
         bot.send_message(uid, "🗑 <b>Все главные создатели удалены (кроме закрепленных).</b>", parse_mode="HTML", reply_markup=staff_keyboard())
