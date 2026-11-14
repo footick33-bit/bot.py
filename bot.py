@@ -1,3 +1,4 @@
+
 import os
 import json
 import html
@@ -25,10 +26,8 @@ COMPLAINTS_TOPIC_ID = 214
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 
-# Постоянная папка для всех данных.
-# На хостинге можно указать BOT_DATA_DIR.
 DATA_DIR = os.path.abspath(
-    os.Getenv("BOT_DATA_DIR", os.path.dirname(__file__))
+    os.getenv("BOT_DATA_DIR", os.path.dirname(__file__))
 )
 os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -47,7 +46,6 @@ RESTRICTIONS_FILE = data_path("restrictions.json")
 LOGS_FILE = data_path("logs.jsonl")
 SETTINGS_FILE = data_path("settings.json")
 
-# Эти пользователи всегда остаются игроками.
 FORCED_PLAYERS = {9026071816}
 
 bot = telebot.TeleBot(TOKEN)
@@ -68,6 +66,48 @@ pending_restrictions = {}
 
 data_lock = Lock()
 log_lock = Lock()
+
+
+# ==========================================
+# ТЕКСТЫ
+# ==========================================
+
+MAINTENANCE_TEXT = (
+    "━━━━━━━━━━━━━━━━━━━━━━\n"
+    "🔧 <b>ВЕДУТСЯ ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n"
+    "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+    "⚙️ В данный момент проводятся технические работы. "
+    "Некоторые функции бота могут быть временно недоступны.\n\n"
+    "🕒 Просим немного подождать. Мы работаем над "
+    "улучшением стабильности и функциональности системы.\n\n"
+    "━━━━━━━━━━━━━━━━━━━━━━\n"
+    "🔴 <b>Приносим извинения за временные неудобства!</b>\n"
+    "━━━━━━━━━━━━━━━━━━━━━━"
+)
+
+RULES_TEXT = (
+    "━━━━━━━━━━━━━━━━━━━━━━\n"
+    "📜 <b>ПРАВИЛА ИСПОЛЬЗОВАНИЯ ОБРАЩЕНИЙ</b>\n"
+    "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+    "1️⃣ Запрещено злоупотреблять жалобами и вопросами.\n\n"
+    "2️⃣ Запрещено отправлять ложные жалобы и "
+    "предоставлять заведомо недостоверную информацию.\n\n"
+    "3️⃣ Запрещено отправлять спам и многократно "
+    "дублировать одно и то же обращение.\n\n"
+    "4️⃣ Запрещено использовать обращения для провокаций "
+    "и оскорбления администрации.\n\n"
+    "5️⃣ Предложения по улучшению должны быть "
+    "адекватными и конструктивными.\n\n"
+    "6️⃣ Необходимо соблюдать уважительное общение "
+    "с администрацией.\n\n"
+    "━━━━━━━━━━━━━━━━━━━━━━\n"
+    "⚠️ <b>НАРУШЕНИЕ ПРАВИЛ</b>\n"
+    "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+    "При нарушении правил администрация вправе вынести "
+    "предупреждение или временно ограничить возможность "
+    "отправки обращений.\n\n"
+    "━━━━━━━━━━━━━━━━━━━━━━"
+)
 
 
 # ==========================================
@@ -153,31 +193,25 @@ def get_name(uid):
 
 
 # ==========================================
-# ПОСТОЯННАЯ СИСТЕМА РОЛЕЙ
+# СИСТЕМА РОЛЕЙ
 # ==========================================
 
 def save_roles():
     global admins_list, chiefs_list, techs_list
 
-    # Закреплённые игроки не могут стать стаффом.
     for uid in FORCED_PLAYERS:
         admins_list.discard(uid)
         chiefs_list.discard(uid)
         techs_list.discard(uid)
 
-    # Владелец всегда остаётся в техническом отделе.
     techs_list.add(OWNER_ID)
 
-    # Владелец не дублируется в других должностях.
     chiefs_list.discard(OWNER_ID)
     admins_list.discard(OWNER_ID)
 
-    # Главные создатели и технический отдел
-    # автоматически имеют права администратора.
     admins_list.update(chiefs_list)
     admins_list.update(techs_list)
 
-    # Единая база всех должностей.
     roles_data = {
         "owner": OWNER_ID,
         "admins": sorted(admins_list),
@@ -185,10 +219,7 @@ def save_roles():
         "techs": sorted(techs_list)
     }
 
-    # Основное постоянное хранилище.
     save_json(ROLES_FILE, roles_data)
-
-    # Резервная совместимость со старыми файлами.
     save_json(ADMINS_FILE, sorted(admins_list))
     save_json(CHIEFS_FILE, sorted(chiefs_list))
     save_json(TECHS_FILE, sorted(techs_list))
@@ -210,15 +241,9 @@ def load_roles():
             techs_list = set(
                 int(x) for x in roles_data.get("techs", [])
             )
-
-            print("Загружена единая база ролей.")
-
         except (ValueError, TypeError):
-            print("Ошибка базы ролей. Используются старые файлы.")
             roles_data = None
 
-    # Первый запуск новой системы:
-    # переносим все существующие должности.
     if roles_data is None:
         admins_list = set(
             int(x) for x in load_json(ADMINS_FILE, [])
@@ -230,24 +255,18 @@ def load_roles():
             int(x) for x in load_json(TECHS_FILE, [])
         )
 
-        print("Выполнен перенос старых ролей.")
-
-    # Защита владельца.
     admins_list.discard(OWNER_ID)
     chiefs_list.discard(OWNER_ID)
     techs_list.add(OWNER_ID)
 
-    # Защита закреплённых игроков.
     for uid in FORCED_PLAYERS:
         admins_list.discard(uid)
         chiefs_list.discard(uid)
         techs_list.discard(uid)
 
-    # Восстановление полного административного доступа.
     admins_list.update(chiefs_list)
     admins_list.update(techs_list)
 
-    # Сохраняем восстановленную базу.
     save_roles()
 
     print("================================")
@@ -356,7 +375,7 @@ load_settings()
 
 
 # ==========================================
-# ЛОГИ
+# ЖУРНАЛЫ
 # ==========================================
 
 def write_log(category, actor=None, details=None, event_time=None):
@@ -435,7 +454,6 @@ def show_logs(uid, category=None, search_id=None):
     for entry in logs:
         actor = entry.get("actor", {})
         details = entry.get("details", {})
-
         category_name = entry.get("category")
 
         if category_name == "admin_action":
@@ -448,6 +466,10 @@ def show_logs(uid, category=None, search_id=None):
 
         elif category_name == "question":
             heading = "❓ НОВЫЙ ВОПРОС"
+            description = details.get("message", "Вложение")
+
+        elif category_name == "idea":
+            heading = "💡 НОВАЯ ИДЕЯ"
             description = details.get("message", "Вложение")
 
         else:
@@ -513,24 +535,6 @@ def show_staff(uid, admin=False):
 
 
 # ==========================================
-# ТЕХНИЧЕСКИЕ РАБОТЫ
-# ==========================================
-
-MAINTENANCE_TEXT = (
-    "━━━━━━━━━━━━━━━━━━━━━━\n"
-    "🔧 <b>ВЕДУТСЯ ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n"
-    "━━━━━━━━━━━━━━━━━━━━━━\n\n"
-    "⚙️ В данный момент проводятся технические работы. "
-    "Некоторые функции бота могут быть временно недоступны.\n\n"
-    "🕒 Просим немного подождать. Мы работаем над "
-    "улучшением стабильности и функциональности системы.\n\n"
-    "━━━━━━━━━━━━━━━━━━━━━━\n"
-    "🔴 <b>Приносим извинения за временные неудобства!</b>\n"
-    "━━━━━━━━━━━━━━━━━━━━━━"
-)
-
-
-# ==========================================
 # ОГРАНИЧЕНИЯ
 # ==========================================
 
@@ -566,18 +570,23 @@ def apply_restriction(target_id, scope, duration, reason, admin_id):
 
     until = int(time.time()) + duration
 
-    data = {
+    item = {
         "until": until,
         "reason": reason,
         "admin_id": admin_id,
         "created": int(time.time())
     }
 
-    if scope in ("complaint", "both"):
-        restrictions[uid]["complaint"] = data
+    categories = {
+        "complaint": ["complaint"],
+        "question": ["question"],
+        "idea": ["idea"],
+        "both": ["complaint", "question"],
+        "all": ["complaint", "question", "idea"]
+    }
 
-    if scope in ("question", "both"):
-        restrictions[uid]["question"] = data
+    for category in categories.get(scope, []):
+        restrictions[uid][category] = item.copy()
 
     save_json(RESTRICTIONS_FILE, restrictions)
 
@@ -605,7 +614,8 @@ def show_restrictions(uid):
 
         for category, title in [
             ("complaint", "Жалобы"),
-            ("question", "Вопросы")
+            ("question", "Вопросы"),
+            ("idea", "Идеи")
         ]:
             item = data.get(category)
 
@@ -660,6 +670,13 @@ def get_admin_keyboard(uid):
         types.InlineKeyboardButton(
             "🛠 Настройки",
             callback_data="section_settings"
+        )
+    )
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "📜 Правила обращений",
+            callback_data="admin_rules"
         )
     )
 
@@ -809,12 +826,19 @@ def get_player_keyboard():
 
     markup.add(
         types.InlineKeyboardButton(
-            "📝 Подать жалобу",
+            "📝 Жалоба",
             callback_data="player_complaint"
         ),
         types.InlineKeyboardButton(
-            "❓ Задать вопрос",
+            "❓ Вопрос",
             callback_data="player_question"
+        )
+    )
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "💡 Идея",
+            callback_data="player_idea"
         )
     )
 
@@ -833,8 +857,9 @@ def player_menu(uid):
         uid,
         "<b>✨ ПРИЁМНАЯ АДМИНИСТРАЦИИ</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "📝 Подать жалобу — сообщить о нарушении.\n"
-        "❓ Задать вопрос — связаться с администрацией.\n"
+        "📝 Жалоба — сообщить о нарушении.\n"
+        "❓ Вопрос — связаться с администрацией.\n"
+        "💡 Идея — предложить улучшение бота.\n"
         "👥 Весь стафф — посмотреть сотрудников.",
         parse_mode="HTML",
         reply_markup=get_player_keyboard()
@@ -973,6 +998,7 @@ def handle_callbacks(call):
     if data in (
         "player_complaint",
         "player_question",
+        "player_idea",
         "player_staff"
     ):
         if has_full_access(uid):
@@ -997,32 +1023,61 @@ def handle_callbacks(call):
             show_staff(uid)
             return
 
-        if data == "player_complaint":
-            waiting_for_player_action[uid] = "ЖАЛОБА"
+        player_categories = {
+            "player_complaint": "ЖАЛОБА",
+            "player_question": "ВОПРОС",
+            "player_idea": "ИДЕЯ"
+        }
 
+        category = player_categories[data]
+        waiting_for_player_action[uid] = category
+
+        if category == "ЖАЛОБА":
             bot.send_message(
                 uid,
+                "━━━━━━━━━━━━━━━━━━━━━━\n"
                 "📝 <b>ПОДАЧА ЖАЛОБЫ</b>\n"
-                "━━━━━━━━━━━━━━━━━━━━\n"
-                "Опишите ситуацию и отправьте сообщение.\n"
-                "Можно прикрепить фото, видео или документ.\n"
-                "Для отмены напишите /cancel.",
+                "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+                "Опишите ситуацию, укажите участников "
+                "и приложите доказательства, если они есть.\n\n"
+                "📎 Можно отправить текст, фото, видео или документ.\n\n"
+                "✖️ Для отмены напишите: <b>отмена</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━━━",
                 parse_mode="HTML"
             )
-            return
 
-        if data == "player_question":
-            waiting_for_player_action[uid] = "ВОПРОС"
-
+        elif category == "ВОПРОС":
             bot.send_message(
                 uid,
+                "━━━━━━━━━━━━━━━━━━━━━━\n"
                 "❓ <b>ВОПРОС АДМИНИСТРАЦИИ</b>\n"
-                "━━━━━━━━━━━━━━━━━━━━\n"
-                "Отправьте свой вопрос.\n"
-                "Для отмены напишите /cancel.",
+                "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+                "Напишите свой вопрос. Администрация "
+                "постарается предоставить вам ответ.\n\n"
+                "✖️ Для отмены напишите: <b>отмена</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━━━",
                 parse_mode="HTML"
             )
-            return
+
+        elif category == "ИДЕЯ":
+            bot.send_message(
+                uid,
+                "━━━━━━━━━━━━━━━━━━━━━━\n"
+                "💡 <b>ПРЕДЛОЖЕНИЕ ИДЕИ</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+                "Мы открыты к новым идеям и предложениям!\n\n"
+                "Расскажите, какие функции вы хотели бы "
+                "добавить в бота или что, по вашему мнению, "
+                "можно улучшить в его работе.\n\n"
+                "📨 Ваше предложение будет передано "
+                "администрации на рассмотрение.\n\n"
+                "📝 Отправьте свою идею одним сообщением.\n\n"
+                "✖️ Для отмены напишите: <b>отмена</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━━━",
+                parse_mode="HTML"
+            )
+
+        return
 
     # ПРОВЕРКА ДОСТУПА
 
@@ -1049,6 +1104,16 @@ def handle_callbacks(call):
             "Выберите раздел.",
             parse_mode="HTML",
             reply_markup=get_admin_keyboard(uid)
+        )
+        return
+
+    # ПРАВИЛА
+
+    if data == "admin_rules":
+        bot.send_message(
+            uid,
+            RULES_TEXT,
+            parse_mode="HTML"
         )
         return
 
@@ -1154,7 +1219,7 @@ def handle_callbacks(call):
         bot.send_message(
             uid,
             "🔎 Отправьте Telegram ID для поиска в журналах.\n"
-            "Для отмены напишите «отмена»."
+            "Для отмены напишите: отмена."
         )
         return
 
@@ -1208,7 +1273,8 @@ def handle_callbacks(call):
         bot.send_message(
             uid,
             "➖ Отправьте Telegram ID пользователя, "
-            "у которого нужно снять ограничения."
+            "у которого нужно снять ограничения.\n"
+            "Для отмены напишите: отмена"
         )
         return
 
@@ -1227,7 +1293,9 @@ def handle_callbacks(call):
 
         scope = data.replace("rscope_", "")
 
-        if scope not in ("complaint", "question", "both"):
+        if scope not in (
+            "complaint", "question", "idea", "both", "all"
+        ):
             return
 
         pending["scope"] = scope
@@ -1290,7 +1358,8 @@ def handle_callbacks(call):
             bot.send_message(
                 uid,
                 "✏️ Введите количество часов ограничения.\n"
-                "Например: 48"
+                "Например: 48\n"
+                "Для отмены напишите: отмена"
             )
             return
 
@@ -1300,7 +1369,11 @@ def handle_callbacks(call):
         pending["duration"] = int(value)
         waiting_for_admin_action[uid] = "restriction_reason"
 
-        bot.send_message(uid, "📌 Теперь отправьте причину ограничения.")
+        bot.send_message(
+            uid,
+            "📌 Теперь отправьте причину ограничения.\n"
+            "Для отмены напишите: отмена"
+        )
         return
 
     # ОТМЕНА ОГРАНИЧЕНИЯ
@@ -1333,7 +1406,7 @@ def handle_admin_pm(message):
 
     text = (message.text or "").strip()
 
-    if text.lower() in ("/cancel", "отмена"):
+    if text.lower() == "отмена":
         waiting_for_admin_action.pop(uid, None)
         pending_restrictions.pop(uid, None)
 
@@ -1394,8 +1467,16 @@ def handle_admin_pm(message):
                 callback_data="rscope_question"
             ),
             types.InlineKeyboardButton(
+                "💡 Только идеи",
+                callback_data="rscope_idea"
+            ),
+            types.InlineKeyboardButton(
                 "🔇 Жалобы и вопросы",
                 callback_data="rscope_both"
+            ),
+            types.InlineKeyboardButton(
+                "🚫 Все обращения",
+                callback_data="rscope_all"
             ),
             types.InlineKeyboardButton(
                 "❌ Отмена",
@@ -1437,7 +1518,8 @@ def handle_admin_pm(message):
             try:
                 bot.send_message(
                     target_id,
-                    "🟢 Все ограничения на отправку жалоб и вопросов сняты."
+                    "🟢 Все ограничения на отправку жалоб, "
+                    "вопросов и идей сняты."
                 )
             except Exception:
                 pass
@@ -1465,7 +1547,11 @@ def handle_admin_pm(message):
         pending["duration"] = int(text) * 3600
         waiting_for_admin_action[uid] = "restriction_reason"
 
-        bot.send_message(uid, "📌 Отправьте причину ограничения.")
+        bot.send_message(
+            uid,
+            "📌 Отправьте причину ограничения.\n"
+            "Для отмены напишите: отмена"
+        )
         return
 
     # ПРИЧИНА ОГРАНИЧЕНИЯ
@@ -1508,7 +1594,9 @@ def handle_admin_pm(message):
         scope_names = {
             "complaint": "Только жалобы",
             "question": "Только вопросы",
-            "both": "Жалобы и вопросы"
+            "idea": "Только идеи",
+            "both": "Жалобы и вопросы",
+            "all": "Все обращения"
         }
 
         bot.send_message(
@@ -1530,8 +1618,8 @@ def handle_admin_pm(message):
                 f"🚫 Тип: {scope_names[scope]}\n"
                 f"📌 Причина: {html.escape(reason)}\n"
                 f"⏳ До: {format_timestamp(until)} МСК\n\n"
-                "После окончания срока возможность отправки обращений "
-                "восстановится автоматически.",
+                "После окончания срока возможность отправки "
+                "соответствующих обращений восстановится автоматически.",
                 parse_mode="HTML"
             )
         except Exception:
@@ -1697,7 +1785,9 @@ def handle_player_pm(message):
 
     text = (message.text or "").strip()
 
-    if text.lower() == "/cancel":
+    # ОТМЕНА
+
+    if text.lower() == "отмена":
         waiting_for_player_action.pop(uid, None)
         player_menu(uid)
         return
@@ -1723,9 +1813,17 @@ def handle_player_pm(message):
         )
         return
 
-    restriction_type = (
-        "complaint" if category == "ЖАЛОБА" else "question"
-    )
+    restriction_types = {
+        "ЖАЛОБА": "complaint",
+        "ВОПРОС": "question",
+        "ИДЕЯ": "idea"
+    }
+
+    restriction_type = restriction_types.get(category)
+
+    if not restriction_type:
+        waiting_for_player_action.pop(uid, None)
+        return
 
     restriction = get_active_restriction(uid, restriction_type)
 
@@ -1751,8 +1849,13 @@ def handle_player_pm(message):
     sender = html.escape(message.from_user.first_name or "Игрок")
     username = get_username(uid)
 
-    icon = "📝" if category == "ЖАЛОБА" else "❓"
-    log_category = "complaint" if category == "ЖАЛОБА" else "question"
+    categories = {
+        "ЖАЛОБА": ("📝", "complaint"),
+        "ВОПРОС": ("❓", "question"),
+        "ИДЕЯ": ("💡", "idea")
+    }
+
+    icon, log_category = categories[category]
 
     content = (
         message.text
@@ -1779,38 +1882,52 @@ def handle_player_pm(message):
         f"🕒 Время МСК: <b>{message_time(message)}</b>"
     )
 
-    if message.content_type == "text":
-        bot.send_message(
-            ADMIN_CHAT_ID,
-            f"{icon} <b>НОВОЕ ОБРАЩЕНИЕ: {category}</b>\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"{html.escape(message.text)}\n\n{footer}",
-            parse_mode="HTML",
-            message_thread_id=COMPLAINTS_TOPIC_ID
-        )
+    try:
+        if message.content_type == "text":
+            bot.send_message(
+                ADMIN_CHAT_ID,
+                f"{icon} <b>НОВОЕ ОБРАЩЕНИЕ: {category}</b>\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"{html.escape(message.text)}\n\n{footer}",
+                parse_mode="HTML",
+                message_thread_id=COMPLAINTS_TOPIC_ID
+            )
 
-    else:
-        bot.forward_message(
-            ADMIN_CHAT_ID,
-            message.chat.id,
-            message.message_id,
-            message_thread_id=COMPLAINTS_TOPIC_ID
-        )
+        else:
+            bot.forward_message(
+                ADMIN_CHAT_ID,
+                message.chat.id,
+                message.message_id,
+                message_thread_id=COMPLAINTS_TOPIC_ID
+            )
+
+            bot.send_message(
+                ADMIN_CHAT_ID,
+                f"{icon} <b>НОВОЕ ОБРАЩЕНИЕ: {category}</b>\n"
+                f"{footer}",
+                parse_mode="HTML",
+                message_thread_id=COMPLAINTS_TOPIC_ID
+            )
+
+    except Exception as error:
+        print("Ошибка отправки обращения:", error)
 
         bot.send_message(
-            ADMIN_CHAT_ID,
-            f"{icon} <b>НОВОЕ ОБРАЩЕНИЕ: {category}</b>\n"
-            f"{footer}",
-            parse_mode="HTML",
-            message_thread_id=COMPLAINTS_TOPIC_ID
+            uid,
+            "⚠️ Не удалось передать обращение администрации. "
+            "Попробуйте немного позже.",
+            reply_markup=get_player_keyboard()
         )
+        return
 
     bot.send_message(
         uid,
-        "✅ <b>Обращение зарегистрировано!</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        f"Тип: {category}\n"
-        "Сообщение передано администрации.",
+        "✅ <b>ОБРАЩЕНИЕ ЗАРЕГИСТРИРОВАНО</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"📌 Тип: {category}\n"
+        "📨 Ваше сообщение передано администрации.\n\n"
+        "Спасибо за обращение!",
         parse_mode="HTML",
         reply_markup=get_player_keyboard()
     )
@@ -1895,4 +2012,4 @@ if __name__ == "__main__":
         timeout=10,
         long_polling_timeout=5,
         skip_pending=True
-)
+    )
