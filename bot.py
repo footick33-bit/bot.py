@@ -16,7 +16,7 @@ from flask import Flask
 # НАСТРОЙКИ
 # ==================================================
 
-TOKEN = os.getenv("9027176899:AAFENGMTAR1RJ2ACZ4CiwuGSc81vJB5mLu4", "ВСТАВЬ_НОВЫЙ_ТОКЕН")
+TOKEN = os.getenv("9027176899:AAFENGMTAR1RJ2ACZ4CiwuGSc81vJB5mLu4", "9027176899:AAFENGMTAR1RJ2ACZ4CiwuGSc81vJB5mLu4")
 
 OWNER_ID = 5267430956
 
