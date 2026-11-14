@@ -32,7 +32,6 @@ TECHS_FILE = "techs.json"
 USERS_FILE = "users.json"
 RESTRICTIONS_FILE = "restrictions.json"
 LOGS_FILE = "logs.jsonl"
-
 SETTINGS_FILE = "settings.json"
 
 bot = telebot.TeleBot(TOKEN)
@@ -125,9 +124,7 @@ def find_user(username):
 
 
 def get_username(uid):
-    data = users.get(str(uid), {})
-    username = data.get("username")
-
+    username = users.get(str(uid), {}).get("username")
     return f"@{username}" if username else "Не указан"
 
 
@@ -155,7 +152,6 @@ def load_roles():
     chiefs_list = set(map(int, load_json(CHIEFS_FILE, [])))
     techs_list = set(map(int, load_json(TECHS_FILE, [])))
 
-    # Первоначальный владелец остается техническим отделом.
     chiefs_list.discard(OWNER_ID)
     admins_list.discard(OWNER_ID)
 
@@ -176,11 +172,7 @@ def is_tech(uid):
 
 
 def has_full_access(uid):
-    return (
-        uid in admins_list
-        or uid in chiefs_list
-        or uid in techs_list
-    )
+    return uid in admins_list or uid in chiefs_list or uid in techs_list
 
 
 def can_manage_staff(uid):
@@ -365,8 +357,7 @@ def get_staff_text():
     sections = [
         ("👑 ГЛАВНЫЙ СОЗДАТЕЛЬ", chiefs_list),
         ("🖥 ТЕХНИЧЕСКИЙ ОТДЕЛ", techs_list),
-        ("🛡 АДМИНИСТРАЦИЯ",
-         admins_list - chiefs_list - techs_list)
+        ("🛡 АДМИНИСТРАЦИЯ", admins_list - chiefs_list - techs_list)
     ]
 
     result = []
@@ -375,9 +366,7 @@ def get_staff_text():
         if not members:
             continue
 
-        result.append(
-            f"<b>{title}</b>\n━━━━━━━━━━━━━━━━━━━━"
-        )
+        result.append(f"<b>{title}</b>\n━━━━━━━━━━━━━━━━━━━━")
 
         for uid in sorted(members):
             name = html.escape(str(get_name(uid)))
@@ -401,7 +390,7 @@ def show_staff(uid, admin=False):
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"👥 Всего сотрудников: {len(admins_list)}",
         parse_mode="HTML",
-        reply_markup=get_admin_keyboard(uid) if admin
+        reply_markup=staff_keyboard(uid) if admin
         else get_player_keyboard()
     )
 
@@ -430,7 +419,6 @@ MAINTENANCE_TEXT = (
 
 def get_active_restriction(uid, category):
     uid = str(uid)
-
     data = restrictions.get(uid)
 
     if not data:
@@ -441,7 +429,7 @@ def get_active_restriction(uid, category):
     if not until:
         return None
 
-    if int(until) <= int(time.time()):
+    if int(until["until"]) <= int(time.time()):
         data.pop(category, None)
 
         if not data:
@@ -505,10 +493,7 @@ def restriction_text(target_id):
     ]:
         item = data.get(category)
 
-        if not item:
-            continue
-
-        if int(item["until"]) <= int(time.time()):
+        if not item or int(item["until"]) <= int(time.time()):
             continue
 
         result.append(
@@ -527,6 +512,8 @@ def show_restrictions(uid):
     for target, data in restrictions.items():
         active = []
 
+        active_until = []
+
         for category, title in [
             ("complaint", "Жалобы"),
             ("question", "Вопросы")
@@ -535,16 +522,14 @@ def show_restrictions(uid):
 
             if item and int(item["until"]) > int(time.time()):
                 active.append(title)
+                active_until.append(int(item["until"]))
 
         if active:
             result.append(
                 f"👤 {html.escape(get_name(int(target)))}\n"
                 f"🆔 <code>{target}</code>\n"
                 f"🚫 {', '.join(active)}\n"
-                f"⏳ {format_timestamp(max("
-                f"int(data[x]['until']) for x in data "
-                f"if data[x] and int(data[x]['until']) > int(time.time())"
-                f"))} МСК"
+                f"⏳ До: {format_timestamp(max(active_until))} МСК"
             )
 
     if not result:
@@ -564,6 +549,8 @@ def show_restrictions(uid):
 # КЛАВИАТУРЫ
 # ==========================================
 
+# ГЛАВНОЕ МЕНЮ: 4 РАЗДЕЛА
+
 def get_admin_keyboard(uid):
     markup = types.InlineKeyboardMarkup(row_width=2)
 
@@ -573,7 +560,7 @@ def get_admin_keyboard(uid):
             callback_data="section_staff"
         ),
         types.InlineKeyboardButton(
-            "📨 Обращения и логи",
+            "📨 Обращения",
             callback_data="section_logs"
         )
     )
@@ -584,22 +571,15 @@ def get_admin_keyboard(uid):
             callback_data="section_restrictions"
         ),
         types.InlineKeyboardButton(
-            "🔎 Поиск",
-            callback_data="search_logs"
+            "🛠 Настройки",
+            callback_data="section_settings"
         )
     )
 
-    if can_manage_maintenance(uid):
-        markup.add(
-            types.InlineKeyboardButton(
-                "🛠 Технические работы: "
-                + ("ВКЛ" if maintenance_mode else "ВЫКЛ"),
-                callback_data="maintenance_toggle"
-            )
-        )
-
     return markup
 
+
+# ПЕРСОНАЛ
 
 def staff_keyboard(uid):
     markup = types.InlineKeyboardMarkup(row_width=2)
@@ -642,15 +622,20 @@ def staff_keyboard(uid):
         types.InlineKeyboardButton(
             "📋 Показать состав",
             callback_data="show_staff"
-        ),
+        )
+    )
+
+    markup.add(
         types.InlineKeyboardButton(
-            "⬅️ Назад",
+            "⬅️ Главное меню",
             callback_data="admin_home"
         )
     )
 
     return markup
 
+
+# ОБРАЩЕНИЯ
 
 def logs_keyboard():
     markup = types.InlineKeyboardMarkup(row_width=2)
@@ -668,13 +653,22 @@ def logs_keyboard():
 
     markup.add(
         types.InlineKeyboardButton(
-            "⬅️ Назад",
+            "🔎 Поиск по ID",
+            callback_data="search_logs"
+        )
+    )
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "⬅️ Главное меню",
             callback_data="admin_home"
         )
     )
 
     return markup
 
+
+# ОГРАНИЧЕНИЯ
 
 def restrictions_keyboard():
     markup = types.InlineKeyboardMarkup(row_width=2)
@@ -699,13 +693,38 @@ def restrictions_keyboard():
 
     markup.add(
         types.InlineKeyboardButton(
-            "⬅️ Назад",
+            "⬅️ Главное меню",
             callback_data="admin_home"
         )
     )
 
     return markup
 
+
+# НАСТРОЙКИ
+
+def settings_keyboard():
+    markup = types.InlineKeyboardMarkup(row_width=1)
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "🛠 Технические работы: "
+            + ("ВКЛ" if maintenance_mode else "ВЫКЛ"),
+            callback_data="maintenance_toggle"
+        )
+    )
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "⬅️ Главное меню",
+            callback_data="admin_home"
+        )
+    )
+
+    return markup
+
+
+# ИГРОКИ
 
 def get_player_keyboard():
     markup = types.ReplyKeyboardMarkup(
@@ -782,12 +801,16 @@ def handle_start(message):
             f"🛠 Технические работы: "
             f"{'🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'}\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "Выберите необходимый раздел.",
+            "Выберите один из четырёх разделов.",
             parse_mode="HTML",
             reply_markup=get_admin_keyboard(uid)
         )
 
-        log_admin_action(message, "Открыл панель управления")
+        write_log(
+            "admin_action",
+            actor=user_info(message.from_user),
+            details={"action": "Открыл панель управления"}
+        )
         return
 
     if maintenance_mode:
@@ -807,6 +830,8 @@ def handle_start(message):
 
 @bot.callback_query_handler(func=lambda c: True)
 def handle_callbacks(call):
+    global maintenance_mode
+
     uid = call.from_user.id
     data = call.data
 
@@ -819,71 +844,87 @@ def handle_callbacks(call):
         return
 
     register_user(call.from_user)
-
     bot.answer_callback_query(call.id)
 
+    # ГЛАВНОЕ МЕНЮ
+
     if data == "admin_home":
-        bot.edit_message_text(
+        bot.send_message(
+            uid,
             "<b>⚙️ ЦЕНТР УПРАВЛЕНИЯ</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             f"👤 {html.escape(call.from_user.first_name or 'Сотрудник')}\n"
             f"🏷 Должность: <b>{get_role(uid)}</b>\n"
             f"🕒 {current_time()} МСК\n"
-            "Выберите раздел.",
-            call.message.chat.id,
-            call.message.message_id,
+            "Выберите один из четырёх разделов.",
             parse_mode="HTML",
             reply_markup=get_admin_keyboard(uid)
         )
         return
 
+    # РАЗДЕЛ ПЕРСОНАЛ
+
     if data == "section_staff":
-        bot.edit_message_text(
+        bot.send_message(
+            uid,
             "<b>👥 УПРАВЛЕНИЕ ПЕРСОНАЛОМ</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "Управление сотрудниками и просмотр состава.",
-            call.message.chat.id,
-            call.message.message_id,
+            "Управление сотрудниками и должностями.",
             parse_mode="HTML",
             reply_markup=staff_keyboard(uid)
         )
         return
 
+    # РАЗДЕЛ ОБРАЩЕНИЙ
+
     if data == "section_logs":
-        bot.edit_message_text(
+        bot.send_message(
+            uid,
             "<b>📨 ОБРАЩЕНИЯ И ЖУРНАЛЫ</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "Выберите необходимый журнал.",
-            call.message.chat.id,
-            call.message.message_id,
             parse_mode="HTML",
             reply_markup=logs_keyboard()
         )
         return
 
+    # РАЗДЕЛ ОГРАНИЧЕНИЙ
+
     if data == "section_restrictions":
-        bot.edit_message_text(
+        bot.send_message(
+            uid,
             "<b>🔇 СИСТЕМА ОГРАНИЧЕНИЙ</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "Здесь можно ограничивать отправку жалоб "
-            "и вопросов игроками.",
-            call.message.chat.id,
-            call.message.message_id,
+            "Управление ограничениями пользователей.",
             parse_mode="HTML",
             reply_markup=restrictions_keyboard()
         )
         return
 
+    # РАЗДЕЛ НАСТРОЕК
+
+    if data == "section_settings":
+        bot.send_message(
+            uid,
+            "<b>🛠 НАСТРОЙКИ СИСТЕМЫ</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"Технические работы: "
+            f"{'🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'}",
+            parse_mode="HTML",
+            reply_markup=settings_keyboard()
+        )
+        return
+
+    # ТЕХНИЧЕСКИЕ РАБОТЫ
+
     if data == "maintenance_toggle":
         if not can_manage_maintenance(uid):
             bot.answer_callback_query(
                 call.id,
-                "⛔ Только технический отдел и главные создатели.",
+                "⛔ Недостаточно прав.",
                 show_alert=True
             )
             return
-
-        global maintenance_mode
 
         maintenance_mode = not maintenance_mode
         save_settings()
@@ -894,22 +935,24 @@ def handle_callbacks(call):
             if maintenance_mode else "Выключил технические работы"
         )
 
-        bot.edit_message_text(
-            "<b>⚙️ ЦЕНТР УПРАВЛЕНИЯ</b>\n"
+        bot.send_message(
+            uid,
+            "<b>🛠 НАСТРОЙКИ СИСТЕМЫ</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🛠 Технические работы: "
+            f"Технические работы: "
             f"{'🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'}",
-            call.message.chat.id,
-            call.message.message_id,
             parse_mode="HTML",
-            reply_markup=get_admin_keyboard(uid)
+            reply_markup=settings_keyboard()
         )
-
         return
+
+    # ПОКАЗАТЬ СОСТАВ
 
     if data == "show_staff":
         show_staff(uid, admin=True)
         return
+
+    # ЛОГИ
 
     if data == "logs_actions":
         show_logs(uid, "admin_action")
@@ -962,7 +1005,7 @@ def handle_callbacks(call):
         )
         return
 
-    # ОГРАНИЧЕНИЯ
+    # ВЫДАЧА ОГРАНИЧЕНИЙ
 
     if data == "restriction_add":
         waiting_for_admin_action[uid] = "restriction_target"
@@ -1047,6 +1090,8 @@ def handle_callbacks(call):
         )
         return
 
+    # ВЫБОР СРОКА
+
     if data.startswith("rduration_"):
         pending = pending_restrictions.get(uid)
 
@@ -1077,6 +1122,8 @@ def handle_callbacks(call):
             "📌 Теперь отправьте причину ограничения."
         )
         return
+
+    # ОТМЕНА ОГРАНИЧЕНИЯ
 
     if data == "restriction_cancel":
         pending_restrictions.pop(uid, None)
@@ -1109,14 +1156,13 @@ def handle_admin_pm(message):
     if text.lower() in ("/cancel", "отмена"):
         waiting_for_admin_action.pop(uid, None)
         pending_restrictions.pop(uid, None)
+
         bot.send_message(
             uid,
             "❌ Действие отменено.",
             reply_markup=types.ReplyKeyboardRemove()
         )
         return
-
-    # ОЖИДАНИЕ ДЕЙСТВИЙ
 
     action = waiting_for_admin_action.get(uid)
 
@@ -1126,7 +1172,7 @@ def handle_admin_pm(message):
             bot.send_message(uid, "⚠️ Отправьте текст.")
             return
 
-        # ПОИСК ПО ID
+        # ПОИСК
 
         if action == "search":
             if not text.isdigit():
@@ -1146,7 +1192,7 @@ def handle_admin_pm(message):
 
             target_id = int(text)
 
-            if target_id in admins_list or target_id in chiefs_list or target_id in techs_list:
+            if has_full_access(target_id):
                 bot.send_message(
                     uid,
                     "⛔ Нельзя выдавать ограничения сотрудникам стаффа."
@@ -1209,7 +1255,8 @@ def handle_admin_pm(message):
 
                 bot.send_message(
                     uid,
-                    f"✅ Ограничения пользователя {target_id} сняты."
+                    f"✅ Ограничения пользователя {target_id} сняты.",
+                    reply_markup=get_admin_keyboard(uid)
                 )
 
                 try:
@@ -1247,7 +1294,7 @@ def handle_admin_pm(message):
             bot.send_message(uid, "📌 Отправьте причину ограничения.")
             return
 
-        # ПРИЧИНА И СОЗДАНИЕ ОГРАНИЧЕНИЯ
+        # ПРИЧИНА ОГРАНИЧЕНИЯ
 
         if action == "restriction_reason":
             pending = pending_restrictions.get(uid)
@@ -1259,7 +1306,6 @@ def handle_admin_pm(message):
             target_id = pending["target_id"]
             scope = pending["scope"]
             duration = pending["duration"]
-
             reason = text[:500]
 
             until = apply_restriction(
@@ -1311,7 +1357,8 @@ def handle_admin_pm(message):
                     f"🚫 Тип: {scope_names[scope]}\n"
                     f"📌 Причина: {html.escape(reason)}\n"
                     f"⏳ До: {format_timestamp(until)} МСК\n\n"
-                    "После окончания срока возможность отправки обращений восстановится автоматически.",
+                    "После окончания срока возможность отправки обращений "
+                    "восстановится автоматически.",
                     parse_mode="HTML"
                 )
             except Exception:
@@ -1356,10 +1403,7 @@ def handle_admin_pm(message):
 
         elif action == "del":
             if target_id in chiefs_list or target_id in techs_list:
-                bot.send_message(
-                    uid,
-                    "⚠️ Нельзя снять права этим способом."
-                )
+                bot.send_message(uid, "⚠️ Нельзя снять права этим способом.")
                 return
 
             if target_id not in admins_list:
@@ -1378,7 +1422,10 @@ def handle_admin_pm(message):
 
         elif action == "tech_del":
             if target_id == OWNER_ID:
-                bot.send_message(uid, "⛔ Нельзя удалить первоначальный технический аккаунт.")
+                bot.send_message(
+                    uid,
+                    "⛔ Нельзя удалить первоначальный технический аккаунт."
+                )
                 return
 
             if target_id not in techs_list:
@@ -1405,7 +1452,10 @@ def handle_admin_pm(message):
                 return
 
             if len(chiefs_list) <= 1:
-                bot.send_message(uid, "⚠️ Нельзя удалить последнего главного создателя.")
+                bot.send_message(
+                    uid,
+                    "⚠️ Нельзя удалить последнего главного создателя."
+                )
                 return
 
             chiefs_list.remove(target_id)
@@ -1428,7 +1478,7 @@ def handle_admin_pm(message):
             f"👤 {html.escape(get_name(target_id))}\n"
             f"🆔 <code>{target_id}</code>",
             parse_mode="HTML",
-            reply_markup=get_admin_keyboard(uid)
+            reply_markup=staff_keyboard(uid)
         )
 
         try:
@@ -1442,10 +1492,6 @@ def handle_admin_pm(message):
         except Exception:
             pass
 
-        return
-
-    # Обычные сообщения администраторов не считаются жалобами.
-    if text == "/start":
         return
 
 
