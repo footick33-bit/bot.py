@@ -21,7 +21,6 @@ OWNER_ID = 5267430956
 ADMIN_CHAT_ID = -1003924225569
 COMPLAINTS_TOPIC_ID = 214
 
-# Убрали FORCED_PLAYERS, теперь всем можно выдавать роли
 FORCED_PLAYERS = set()
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
@@ -106,7 +105,7 @@ def format_time(timestamp):
     ).strftime("%d.%m.%Y %H:%M")
 
 # ==================================================
-# РОЛИ
+# РОЛИ И ДОСТУПЫ
 # ==================================================
 
 def save_roles():
@@ -151,10 +150,20 @@ def has_full_access(uid):
         or uid in techs_list
     )
 
+# НОВЫЕ ПРОВЕРКИ
 def can_manage_staff(uid):
-    return uid == OWNER_ID
+    # Выдавать роли могут Владелец и Главные создатели
+    return uid == OWNER_ID or is_chief(uid)
 
 def can_manage_maintenance(uid):
+    return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
+
+def can_manage_restrictions(uid):
+    # Ограничения могут выдавать Владелец и Главные создатели
+    return uid == OWNER_ID or is_chief(uid)
+
+def can_edit_rules(uid):
+    # Правила могут менять Владелец, Главные и Техотдел
     return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
 
 def get_role(uid):
@@ -699,25 +708,30 @@ def callbacks(call):
         bot.send_message(uid, (rules if rules.strip() else "📜 <b>Правила сейчас удалены.</b>") + "\n\n<b>УПРАВЛЕНИЕ ПРАВИЛАМИ</b>", parse_mode="HTML", reply_markup=player_rules_keyboard())
         return
     if data == "rules_edit":
+        if not can_edit_rules(uid):
+            bot.answer_callback_query(call.id, "⛔ Менять правила может только владелец, главный создатель или техотдел.", show_alert=True)
+            return
         waiting_for_admin_action[uid] = "rules_edit"
         bot.send_message(uid, "✏️ Отправьте новый текст правил одним сообщением.\n\nДля отмены напишите: отмена.")
         return
     if data == "rules_delete_confirm":
+        if not can_edit_rules(uid):
+            bot.answer_callback_query(call.id, "⛔ Удалять правила может только владелец, главный создатель или техотдел.", show_alert=True)
+            return
         markup = types.InlineKeyboardMarkup(row_width=2)
         markup.add(types.InlineKeyboardButton("✅ Да", callback_data="rules_delete_yes"), types.InlineKeyboardButton("❌ Нет", callback_data="player_rules_admin"))
         bot.send_message(uid, "⚠️ <b>Удалить правила для игроков?</b>", parse_mode="HTML", reply_markup=markup)
         return
     if data == "rules_delete_yes":
-        if uid != OWNER_ID:
-            bot.send_message(uid, "⛔ Удалять правила может только владелец.")
+        if not can_edit_rules(uid):
             return
         delete_player_rules()
         log_admin_action(call.from_user, "Удалил правила для игроков")
         bot.send_message(uid, "🗑 <b>Правила успешно удалены.</b>", parse_mode="HTML", reply_markup=player_rules_keyboard())
         return
     if data == "rules_restore":
-        if uid != OWNER_ID:
-            bot.send_message(uid, "⛔ Восстанавливать правила может только владелец.")
+        if not can_edit_rules(uid):
+            bot.answer_callback_query(call.id, "⛔ Восстанавливать правила может только владелец, главный создатель или техотдел.", show_alert=True)
             return
         save_player_rules(DEFAULT_PLAYER_RULES)
         log_admin_action(call.from_user, "Восстановил стандартные правила")
@@ -727,7 +741,7 @@ def callbacks(call):
     # 5. РАЗДЕЛЫ АДМИНКИ
     if data == "section_staff":
         if not can_manage_staff(uid):
-            bot.send_message(uid, "⛔ Управление ролями доступно только владельцу.")
+            bot.send_message(uid, "⛔ Управление ролями доступно только владельцу и главным создателям.")
             return
         bot.send_message(uid, "<b>👥 УПРАВЛЕНИЕ ПЕРСОНАЛОМ</b>", parse_mode="HTML", reply_markup=staff_keyboard())
         return
@@ -765,7 +779,7 @@ def callbacks(call):
 
     if data in role_actions:
         if not can_manage_staff(uid):
-            bot.send_message(uid, "⛔ Только владелец может менять роли.")
+            bot.send_message(uid, "⛔ Только владелец и главные создатели могут менять роли.")
             return
         action, prompt = role_actions[data]
         waiting_for_admin_action[uid] = action
@@ -801,10 +815,16 @@ def callbacks(call):
 
     # 8. ОГРАНИЧЕНИЯ (МУТЫ)
     if data == "restriction_add":
+        if not can_manage_restrictions(uid):
+            bot.answer_callback_query(call.id, "⛔ Техотдел не может выдавать ограничения. Это доступно только владельцу и главным создателям.", show_alert=True)
+            return
         waiting_for_admin_action[uid] = "restriction_target"
         bot.send_message(uid, "🔇 Отправьте ID пользователя.\nДля отмены напишите: отмена.")
         return
     if data == "restriction_remove":
+        if not can_manage_restrictions(uid):
+            bot.answer_callback_query(call.id, "⛔ Техотдел не может снимать ограничения. Это доступно только владельцу и главным создателям.", show_alert=True)
+            return
         waiting_for_admin_action[uid] = "restriction_remove_target"
         bot.send_message(uid, "Отправьте ID пользователя для снятия ограничений.\nДля отмены напишите: отмена.")
         return
@@ -813,6 +833,8 @@ def callbacks(call):
         return
 
     if data.startswith("rscope_"):
+        if not can_manage_restrictions(uid):
+            return
         pending = pending_restrictions.get(uid)
         if not pending:
             return
@@ -828,6 +850,8 @@ def callbacks(call):
         return
 
     if data.startswith("rduration_"):
+        if not can_manage_restrictions(uid):
+            return
         pending = pending_restrictions.get(uid)
         if not pending:
             return
@@ -891,9 +915,9 @@ def admin_messages(message):
         return
 
     if action == "rules_edit":
-        if uid != OWNER_ID:
+        if not can_edit_rules(uid):
             waiting_for_admin_action.pop(uid, None)
-            bot.send_message(uid, "⛔ Изменять правила может только владелец.")
+            bot.send_message(uid, "⛔ Изменять правила не разрешено.")
             return
         if not text:
             bot.send_message(uid, "Текст правил не может быть пустым.")
@@ -913,6 +937,10 @@ def admin_messages(message):
         return
 
     if action == "restriction_target":
+        if not can_manage_restrictions(uid):
+            waiting_for_admin_action.pop(uid, None)
+            bot.send_message(uid, "⛔ Нет доступа.")
+            return
         if not text.isdigit():
             bot.send_message(uid, "ID должен состоять из цифр.")
             return
@@ -930,6 +958,10 @@ def admin_messages(message):
         return
 
     if action == "restriction_remove_target":
+        if not can_manage_restrictions(uid):
+            waiting_for_admin_action.pop(uid, None)
+            bot.send_message(uid, "⛔ Нет доступа.")
+            return
         waiting_for_admin_action.pop(uid, None)
         if not text.isdigit():
             bot.send_message(uid, "Введите цифровой ID.")
@@ -942,6 +974,9 @@ def admin_messages(message):
         return
 
     if action == "restriction_custom":
+        if not can_manage_restrictions(uid):
+            waiting_for_admin_action.pop(uid, None)
+            return
         if not text.isdigit() or not (1 <= int(text) <= 8760):
             bot.send_message(uid, "Введите число от 1 до 8760.")
             return
@@ -955,6 +990,9 @@ def admin_messages(message):
         return
 
     if action == "restriction_reason":
+        if not can_manage_restrictions(uid):
+            waiting_for_admin_action.pop(uid, None)
+            return
         pending = pending_restrictions.get(uid)
         if not pending:
             waiting_for_admin_action.pop(uid, None)
@@ -976,12 +1014,11 @@ def admin_messages(message):
 
     if not can_manage_staff(uid):
         waiting_for_admin_action.pop(uid, None)
-        bot.send_message(uid, "⛔ Только владелец может управлять ролями.")
+        bot.send_message(uid, "⛔ Только владелец и главные создатели могут управлять ролями.")
         return
 
     target_id = find_user(text)
     
-    # УЛУЧШЕННОЕ СООБЩЕНИЕ, ЕСЛИ ПОЛЬЗОВАТЕЛЬ НЕ НАЙДЕН
     if target_id is None:
         bot.send_message(
             uid, 
