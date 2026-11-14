@@ -110,7 +110,6 @@ def format_time(timestamp):
 
 def save_roles():
     global admins_list, chiefs_list, techs_list
-    # Владелец всегда в списке техотдела (для красоты)
     techs_list.add(OWNER_ID)
     admins_list.discard(OWNER_ID)
     chiefs_list.discard(OWNER_ID)
@@ -549,6 +548,18 @@ def admin_menu(uid):
         reply_markup=admin_keyboard()
     )
 
+def get_maintenance_text():
+    return (
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        "🔧 <b>ВЕДУТСЯ ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+        "⚙️ В данный момент проводятся технические работы. Некоторые функции бота могут быть временно недоступны.\n\n"
+        "🕒 Просим немного подождать. Мы работаем над улучшением стабильности и функциональности системы.\n\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        "🔴 Приносим извинения за временные неудобства!\n"
+        "━━━━━━━━━━━━━━━━━━━━━━"
+    )
+
 # ==================================================
 # FLASK И ЗАГРУЗКА
 # ==================================================
@@ -582,7 +593,7 @@ def start(message):
 
     if not has_full_access(uid):
         if maintenance_mode:
-            bot.send_message(uid, "🔧 <b>ВЕДУТСЯ ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n━━━━━━━━━━━━━━━━━━━━\nБот временно недоступен из-за обновления.\nПопробуйте позже.", parse_mode="HTML")
+            bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
             return
         player_menu(uid)
         return
@@ -612,14 +623,14 @@ def callbacks(call):
     }
 
     if data in player_buttons or data in ("player_staff", "player_rules"):
-        if has_full_access(uid) and data != "player_idea":
+        if has_full_access(uid) and data not in player_buttons:
             bot.answer_callback_query(call.id, "Это меню для игроков.", show_alert=True)
             return
         
         bot.answer_callback_query(call.id)
         
         if maintenance_mode and not has_full_access(uid):
-            bot.send_message(uid, "🔧 <b>ВЕДУТСЯ ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n━━━━━━━━━━━━━━━━━━━━\nБот временно недоступен из-за обновления.\nПопробуйте позже.", parse_mode="HTML")
+            bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
             return
         if data == "player_staff":
             show_staff(uid)
@@ -997,10 +1008,7 @@ def player_messages(message):
     uid = message.from_user.id
     text = (message.text or "").strip()
 
-    # Если это админ и он ничего не ждет - игнорируем
-    if has_full_access(uid) and uid not in waiting_for_player_action and text.lower() != "отмена":
-        return
-
+    # Обработка отмены
     if text.lower() == "отмена":
         waiting_for_admin_action.pop(uid, None)
         waiting_for_player_action.pop(uid, None)
@@ -1015,10 +1023,14 @@ def player_messages(message):
     if text.lower() == "/start": 
         return
 
+    # Если это админ, но он НЕ нажимал кнопку (ждет ввода) - игнорируем
+    if has_full_access(uid) and uid not in waiting_for_player_action:
+        return
+
     register_user(message.from_user)
 
     if maintenance_mode and not has_full_access(uid):
-        bot.send_message(uid, "🔧 <b>ВЕДУТСЯ ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n━━━━━━━━━━━━━━━━━━━━\nБот временно недоступен из-за обновления.\nПопробуйте позже.", parse_mode="HTML")
+        bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
         return
 
     category = waiting_for_player_action.get(uid)
