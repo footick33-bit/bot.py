@@ -28,7 +28,7 @@ MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 # Постоянная папка для всех данных.
 # На хостинге можно указать BOT_DATA_DIR.
 DATA_DIR = os.path.abspath(
-    os.getenv("BOT_DATA_DIR", os.path.dirname(__file__))
+    os.Getenv("BOT_DATA_DIR", os.path.dirname(__file__))
 )
 os.makedirs(DATA_DIR, exist_ok=True)
 
