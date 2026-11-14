@@ -615,7 +615,7 @@ def callbacks(call):
     data = call.data
     register_user(call.from_user)
 
-    # 1. КНОПКИ ИГРОКОВ И ИДЕИ ДЛЯ АДМИНОВ
+    # 1. КНОПКИ ИГРОКОВ
     player_buttons = {
         "player_complaint": "ЖАЛОБА",
         "player_question": "ВОПРОС",
@@ -623,8 +623,7 @@ def callbacks(call):
     }
 
     if data in player_buttons or data in ("player_staff", "player_rules"):
-        # Если это админ, и он нажал НЕ на идею и НЕ на стафф - ругаемся
-        if has_full_access(uid) and data not in ("player_idea", "player_staff"):
+        if has_full_access(uid) and data not in player_buttons:
             bot.answer_callback_query(call.id, "Это меню для игроков.", show_alert=True)
             return
         
@@ -859,6 +858,10 @@ def admin_messages(message):
         bot.send_message(uid, "❌ Действие отменено.")
         return
 
+    # Если админ ждет ввода идеи, пропускаем его в обработчик игроков
+    if waiting_for_player_action.get(uid):
+        return
+
     action = waiting_for_admin_action.get(uid)
     if not action:
         return
@@ -1009,10 +1012,7 @@ def player_messages(message):
     uid = message.from_user.id
     text = (message.text or "").strip()
 
-    # Если это админ, и он ничего не ждет (не нажимал кнопку) - игнорируем его
-    if has_full_access(uid) and uid not in waiting_for_player_action and text.lower() != "отмена":
-        return
-
+    # Обработка отмены
     if text.lower() == "отмена":
         waiting_for_admin_action.pop(uid, None)
         waiting_for_player_action.pop(uid, None)
@@ -1025,6 +1025,10 @@ def player_messages(message):
         return
 
     if text.lower() == "/start": 
+        return
+
+    # Если админ, но не нажимал кнопку (ждет ввода) - игнорируем
+    if has_full_access(uid) and uid not in waiting_for_player_action:
         return
 
     register_user(message.from_user)
