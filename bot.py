@@ -1720,14 +1720,14 @@ def handle_admin_pm(message):
         if target_id not in chiefs_list:
             bot.send_message(uid, "Пользователь не главный создатель.")
             return
-
-        if len(chiefs_list) <= 1:
-            bot.send_message(
-                uid,
-                "⚠️ Нельзя удалить последнего главного создателя."
-            )
-            return
-
+            
+if target_id == OWNER_ID:
+    bot.send_message(
+        uid,
+        "⛔ Нельзя снять роль с владельца бота."
+    )
+    return
+    
         chiefs_list.remove(target_id)
         admins_list.add(target_id)
         save_roles()
