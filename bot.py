@@ -582,7 +582,7 @@ def start(message):
 
     if not has_full_access(uid):
         if maintenance_mode:
-            bot.send_message(uid, "🔧 <b>ВЕДУТСЯ ТЕХНИЧЕСКИЕ РАБОТЫ</b>\nБот временно недоступен. Попробуйте позже.", parse_mode="HTML")
+            bot.send_message(uid, "🔧 <b>ВЕДУТСЯ ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n━━━━━━━━━━━━━━━━━━━━\nБот временно недоступен из-за обновления.\nПопробуйте позже.", parse_mode="HTML")
             return
         player_menu(uid)
         return
@@ -612,15 +612,14 @@ def callbacks(call):
     }
 
     if data in player_buttons or data in ("player_staff", "player_rules"):
-        # Разрешаем админам нажимать кнопку "Идея"
         if has_full_access(uid) and data != "player_idea":
             bot.answer_callback_query(call.id, "Это меню для игроков.", show_alert=True)
             return
         
         bot.answer_callback_query(call.id)
         
-        if maintenance_mode:
-            bot.send_message(uid, "🔧 Сейчас проводятся технические работы.")
+        if maintenance_mode and not has_full_access(uid):
+            bot.send_message(uid, "🔧 <b>ВЕДУТСЯ ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n━━━━━━━━━━━━━━━━━━━━\nБот временно недоступен из-за обновления.\nПопробуйте позже.", parse_mode="HTML")
             return
         if data == "player_staff":
             show_staff(uid)
@@ -996,33 +995,30 @@ def admin_messages(message):
 @bot.message_handler(chat_types=["private"], content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation", "video_note", "contact", "location"])
 def player_messages(message):
     uid = message.from_user.id
-    
-    # Если админ отправил "отмена" - сбрасываем ожидание
     text = (message.text or "").strip()
-    if text.lower() == "отмена" and has_full_access(uid):
+
+    # Если это админ и он ничего не ждет - игнорируем
+    if has_full_access(uid) and uid not in waiting_for_player_action and text.lower() != "отмена":
+        return
+
+    if text.lower() == "отмена":
         waiting_for_admin_action.pop(uid, None)
         waiting_for_player_action.pop(uid, None)
         pending_restrictions.pop(uid, None)
         bot.send_message(uid, "❌ Действие отменено.")
-        return
-
-    # Если пишет обычный игрок (или админ, который нажал "Идея")
-    if not waiting_for_player_action.get(uid) and has_full_access(uid):
-        return
-
-    register_user(message.from_user)
-
-    if text.lower() == "отмена":
-        waiting_for_player_action.pop(uid, None)
         if has_full_access(uid):
             admin_menu(uid)
         else:
             player_menu(uid)
         return
-    if text.lower() == "/start": return
+
+    if text.lower() == "/start": 
+        return
+
+    register_user(message.from_user)
 
     if maintenance_mode and not has_full_access(uid):
-        bot.send_message(uid, "🔧 Сейчас проводятся технические работы.")
+        bot.send_message(uid, "🔧 <b>ВЕДУТСЯ ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n━━━━━━━━━━━━━━━━━━━━\nБот временно недоступен из-за обновления.\nПопробуйте позже.", parse_mode="HTML")
         return
 
     category = waiting_for_player_action.get(uid)
@@ -1045,7 +1041,6 @@ def player_messages(message):
         waiting_for_player_action.pop(uid, None)
         return
 
-    # Проверка кулдауна (60 сек) - только для не-админов
     if not has_full_access(uid):
         now = time.time()
         remaining = int(PLAYER_COOLDOWN - (now - last_player_submission.get(uid, 0)))
