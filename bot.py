@@ -22,9 +22,10 @@ OWNER_ID = 5267430956
 ADMIN_CHAT_ID = -1004362249784
 COMPLAINTS_TOPIC_ID = 936
 
-# ЗАКРЕПЛЕННЫЕ РОЛИ
+# ЗАКРЕПЛЕННЫЕ РОЛИ (НЕ СБРАСЫВАЮТСЯ ПРИ ОБНОВЛЕНИИ)
 FORCED_PLAYERS = set()
-FORCED_CHIEFS = {6082286875}
+FORCED_CHIEFS = {6082286875}     # Твой Главный создатель
+FORCED_ADMINS = {2053473368}     # Твой постоянный Администратор
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 
@@ -127,8 +128,9 @@ def save_roles():
     admins_list.discard(OWNER_ID)
     chiefs_list.discard(OWNER_ID)
     
-    # Жестко закрепляем Главного создателя
+    # Жестко закрепляем роли
     chiefs_list.update(FORCED_CHIEFS)
+    admins_list.update(FORCED_ADMINS)
 
     save_json(ROLES_FILE, {
         "owner": OWNER_ID,
@@ -151,6 +153,7 @@ def load_roles():
 
     techs_list.add(OWNER_ID)
     chiefs_list.update(FORCED_CHIEFS)
+    admins_list.update(FORCED_ADMINS)
     save_roles()
 
 def is_chief(uid):
@@ -649,9 +652,12 @@ def group_word_commands(message):
         "🎲 <b>угадай</b> (или <b>число</b>) — запустить игру «Угадай число».\n"
         "📊 <b>варны</b> — показать ваши активные предупреждения.\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "🛡 <i>Команды администрации:</i>\n"
-        "🔨 <b>варн @username Причина</b> — выдать предупреждение.\n\n"
-        "📝 <i>Остальные команды (жалобы, идеи, правила) доступны в личных сообщениях бота.</i>"
+        "🛡 <i>Команды администрации (только ответом на сообщение):</i>\n"
+        "🔨 <b>варн Причина</b> — выдать предупреждение.\n"
+        "🔧 <b>снять варн</b> — снять все варны.\n"
+        "🔇 <b>мут 1ч Причина</b> — выдать мут (м/ч/д).\n"
+        "🔊 <b>снять мут</b> — снять ограничения.\n\n"
+        "📝 <i>Остальные команды доступны в ЛС бота.</i>"
     )
     
     markup = types.InlineKeyboardMarkup()
@@ -670,26 +676,25 @@ def group_word_commands(message):
     )
 
 # ==================================================
-# СИСТЕМА ВАРНОВ
+# СИСТЕМА ВАРНОВ И МУТОВ (В ЧАТЕ, ТОЛЬКО ОТВЕТОМ)
 # ==================================================
 
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("варн "))
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("варн"))
 def give_warn(message):
     if not can_give_warns(message.from_user.id):
         return
         
-    args = message.text.split(maxsplit=2)
-    if len(args) < 3:
-        bot.reply_to(message, "❌ Используйте: <code>варн @username Причина</code> или <code>варн ID Причина</code>", parse_mode="HTML")
+    if not message.reply_to_message:
+        bot.reply_to(message, "❌ Чтобы выдать варн, ответьте на сообщение нарушителя и напишите: <code>варн Причина</code>", parse_mode="HTML")
         return
         
-    target_input = args[1]
-    reason = args[2]
+    target_user = message.reply_to_message.from_user
+    target_id = target_user.id
+    target_name = target_user.first_name or "Игрок"
     
-    target_id = find_user(target_input)
-    if target_id is None:
-        bot.reply_to(message, "❌ Пользователь не найден. Он должен хотя бы раз написать в чат или боту.")
-        return
+    reason = message.text[4:].strip()
+    if not reason:
+        reason = "Без причины"
         
     if target_id == OWNER_ID or is_chief(target_id) or target_id in admins_list:
         bot.reply_to(message, "⛔ Нельзя выдавать варны администрации!")
@@ -698,16 +703,14 @@ def give_warn(message):
     user_warns = get_user_warns(target_id)
     now = int(time.time())
     
-    # Если уже 3 варна и они активны - даем бан
     if len(user_warns) >= 3:
         bot.reply_to(message, f"⛔ У пользователя уже 3 варна. Он уже забанен.")
         return
 
-    # Выдаем новый варн
     user_warns.append({
         "reason": reason,
         "date": now,
-        "until": now + (7 * 24 * 60 * 60), # 7 дней
+        "until": now + (7 * 24 * 60 * 60),
         "admin_id": message.from_user.id
     })
     
@@ -719,15 +722,13 @@ def give_warn(message):
     text = (
         f"⚠️ <b>ВЫДАНО ПРЕДУПРЕЖДЕНИЕ</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"👤 Нарушитель: <b>{html.escape(get_name(target_id))}</b>\n"
-        f"🆔 ID: <code>{target_id}</code>\n"
+        f"👤 Нарушитель: <b>{html.escape(target_name)}</b>\n"
         f"📌 Причина: {html.escape(reason)}\n"
         f"📊 Всего варнов: <b>{count}/3</b>\n"
         f"⏳ Истекает: через 7 дней\n"
     )
     
     if count >= 3:
-        # Блокируем все обращения и игры для него
         apply_restriction(target_id, "all", 30 * 24 * 60 * 60, "3 предупреждения", message.from_user.id)
         text += (
             f"\n🚫 <b>ПОЛЬЗОВАТЕЛЬ ЗАБАНЕН НА 1 МЕСЯЦ (30 дней)!</b>\n"
@@ -736,30 +737,47 @@ def give_warn(message):
         
     bot.reply_to(message, text, parse_mode="HTML")
 
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and (m.text.lower() == "варны" or m.text.lower().startswith("варны ")))
-def check_warns(message):
-    text_input = message.text.split(maxsplit=1)
-    target_id = None
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "снять варн")
+def remove_warn(message):
+    if not can_give_warns(message.from_user.id):
+        return
+        
+    if not message.reply_to_message:
+        bot.reply_to(message, "❌ Чтобы снять варны, ответьте на сообщение нарушителя и напишите: <code>снять варн</code>", parse_mode="HTML")
+        return
+        
+    target_user = message.reply_to_message.from_user
+    target_id = target_user.id
+    target_name = target_user.first_name or "Игрок"
     
-    if len(text_input) > 1:
-        target_id = find_user(text_input[1])
-        if not target_id:
-            bot.reply_to(message, "❌ Пользователь не найден.")
-            return
+    if str(target_id) in warns:
+        warns.pop(str(target_id))
+        save_warns()
+        bot.reply_to(message, f"✅ Все варны с пользователя <b>{html.escape(target_name)}</b> сняты.", parse_mode="HTML")
+        try:
+            bot.send_message(target_id, "📢 С вас были сняты все предупреждения администрацией.")
+        except:
+            pass
     else:
-        # Если ответили на сообщение
-        if message.reply_to_message:
-            target_id = message.reply_to_message.from_user.id
-        else:
-            target_id = message.from_user.id
+        bot.reply_to(message, "ℹ️ У этого пользователя нет активных варнов.")
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and (m.text.lower() == "варны" or m.text.lower().startswith("варны ")))
+def check_warns(message):
+    if message.reply_to_message:
+        target_user = message.reply_to_message.from_user
+        target_id = target_user.id
+        target_name = target_user.first_name or "Игрок"
+    else:
+        target_id = message.from_user.id
+        target_name = message.from_user.first_name or "Игрок"
 
     user_warns = get_user_warns(target_id)
     
     if not user_warns:
-        bot.reply_to(message, f"✅ У пользователя {html.escape(get_name(target_id))} нет активных предупреждений.", parse_mode="HTML")
+        bot.reply_to(message, f"✅ У пользователя {html.escape(target_name)} нет активных предупреждений.", parse_mode="HTML")
         return
         
-    text = f"📊 <b>ПРЕДУПРЕЖДЕНИЯ: {html.escape(get_name(target_id))}</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+    text = f"📊 <b>ПРЕДУПРЕЖДЕНИЯ: {html.escape(target_name)}</b>\n━━━━━━━━━━━━━━━━━━━━\n"
     
     for i, warn in enumerate(user_warns, 1):
         text += (
@@ -772,6 +790,83 @@ def check_warns(message):
         text += " (Забанен на месяц)"
         
     bot.reply_to(message, text, parse_mode="HTML")
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("мут "))
+def give_mute(message):
+    if not can_give_warns(message.from_user.id):
+        return
+        
+    if not message.reply_to_message:
+        bot.reply_to(message, "❌ Чтобы выдать мут, ответьте на сообщение нарушителя и напишите: <code>мут 1ч Причина</code>", parse_mode="HTML")
+        return
+        
+    target_user = message.reply_to_message.from_user
+    target_id = target_user.id
+    target_name = target_user.first_name or "Игрок"
+    
+    args = message.text.split(maxsplit=2)
+    if len(args) < 2:
+        bot.reply_to(message, "❌ Используйте: ответ + <code>мут 1ч Причина</code>", parse_mode="HTML")
+        return
+        
+    time_str = args[1].lower()
+    reason = args[2] if len(args) > 2 else "Без причины"
+    
+    if target_id == OWNER_ID or is_chief(target_id) or target_id in admins_list:
+        bot.reply_to(message, "⛔ Нельзя выдавать мут администрации!")
+        return
+        
+    duration = 0
+    try:
+        if time_str.endswith("м"):
+            duration = int(time_str[:-1]) * 60
+        elif time_str.endswith("ч"):
+            duration = int(time_str[:-1]) * 3600
+        elif time_str.endswith("д"):
+            duration = int(time_str[:-1]) * 86400
+        else:
+            duration = int(time_str) * 60
+    except ValueError:
+        bot.reply_to(message, "❌ Неверный формат времени. Используйте: 30м, 1ч, 7д.")
+        return
+
+    until = apply_restriction(target_id, "all", duration, reason, message.from_user.id)
+    
+    bot.reply_to(
+        message,
+        f"🔇 <b>ВЫДАН МУТ</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"👤 Нарушитель: <b>{html.escape(target_name)}</b>\n"
+        f"📌 Причина: {html.escape(reason)}\n"
+        f"⏳ До: {format_time(until)} МСК",
+        parse_mode="HTML"
+    )
+    try:
+        bot.send_message(target_id, f"🔇 <b>ВАМ ВЫДАН МУТ</b>\n📌 Причина: {html.escape(reason)}\n⏳ До: {format_time(until)} МСК", parse_mode="HTML")
+    except:
+        pass
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "снять мут")
+def remove_mute(message):
+    if not can_give_warns(message.from_user.id):
+        return
+        
+    if not message.reply_to_message:
+        bot.reply_to(message, "❌ Чтобы снять мут, ответьте на сообщение нарушителя и напишите: <code>снять мут</code>", parse_mode="HTML")
+        return
+        
+    target_user = message.reply_to_message.from_user
+    target_id = target_user.id
+    target_name = target_user.first_name or "Игрок"
+    
+    if remove_restrictions(target_id):
+        bot.reply_to(message, f"✅ Мут с пользователя <b>{html.escape(target_name)}</b> снят.", parse_mode="HTML")
+        try:
+            bot.send_message(target_id, "📢 С вас были сняты все ограничения администрацией.")
+        except:
+            pass
+    else:
+        bot.reply_to(message, "ℹ️ У этого пользователя нет активных мутов.")
 
 # ==================================================
 # CALLBACKS (КНОПКИ)
@@ -1178,6 +1273,10 @@ def admin_messages(message):
         return
     if target_id in FORCED_CHIEFS:
         bot.send_message(uid, "⛔ Этого пользователя нельзя изменить, он закреплён как Главный создатель.")
+        waiting_for_admin_action.pop(uid, None)
+        return
+    if target_id in FORCED_ADMINS:
+        bot.send_message(uid, "⛔ Этого пользователя нельзя изменить, он закреплён как Администратор.")
         waiting_for_admin_action.pop(uid, None)
         return
 
