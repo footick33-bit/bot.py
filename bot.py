@@ -22,10 +22,10 @@ OWNER_ID = 5267430956
 ADMIN_CHAT_ID = -1004362249784
 COMPLAINTS_TOPIC_ID = 936
 
-# ЗАКРЕПЛЕННЫЕ РОЛИ (НЕ СБРАСЫВАЮТСЯ ПРИ ОБНОВЛЕНИИ)
+# ЗАКРЕПЛЕННЫЕ РОЛИ
 FORCED_PLAYERS = set()
-FORCED_CHIEFS = {6082286875}     # Главный создатель (не попадает под тех. работы)
-FORCED_ADMINS = {2053473368}     # Постоянный админ
+FORCED_CHIEFS = {6082286875}
+FORCED_ADMINS = {2053473368}
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 
@@ -533,19 +533,16 @@ def restrictions_keyboard():
 def settings_keyboard():
     markup = types.InlineKeyboardMarkup()
     
-    # Кнопка тех. работ (Зеленый = выключено = хорошо)
     markup.add(types.InlineKeyboardButton(
         "🛠 Технические работы: " + ("🔴 ВКЛ" if maintenance_mode else "🟢 ВЫКЛ"),
         callback_data="maintenance_toggle"
     ))
     
-    # Кнопка спящего режима (Зеленый = включено = хорошо)
     markup.add(types.InlineKeyboardButton(
         "💤 Спящий режим: " + ("🔴 ВКЛ" if sleep_mode else "🟢 ВЫКЛ"),
         callback_data="sleep_toggle"
     ))
     
-    # Кнопка модерации (Зеленый = включено = хорошо)
     markup.add(types.InlineKeyboardButton(
         "⚖️ Команды модерации: " + ("🟢 ВКЛ" if moderation_enabled else "🔴 ВЫКЛ"),
         callback_data="moderation_toggle"
@@ -664,7 +661,6 @@ def start(message):
         else:
             return
             
-    # ВАЖНО: Владелец и Главный создатель не блокируются тех.работами
     if maintenance_mode and uid != OWNER_ID and not is_chief(uid):
         bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
         return
@@ -706,7 +702,8 @@ def group_word_commands(message):
             "🔨 <b>warn Причина</b> — выдать предупреждение.\n"
             "🔧 <b>unwarn</b> — снять все варны.\n"
             "🔇 <b>mute 1ч Причина</b> — выдать мут (м/ч/д).\n"
-            "🔊 <b>unmute</b> — снять ограничения.\n\n"
+            "🔊 <b>unmute</b> — снять ограничения.\n"
+            "🔓 <b>разбан</b> — разбанить пользователя.\n\n"
         )
     
     text += "📝 <i>Остальные команды доступны в ЛС бота.</i>"
@@ -727,13 +724,18 @@ def group_word_commands(message):
     )
 
 # ==================================================
-# СИСТЕМА ВАРНОВ И МУТОВ (АНГЛИЙСКИЕ КОМАНДЫ)
+# СИСТЕМА ВАРНОВ, МУТОВ И БАНОВ
 # ==================================================
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("warn"))
 def give_warn(message):
     if sleep_mode: return
     if maintenance_mode: return
+    
+    text_lower = message.text.lower()
+    if not (text_lower == "warn" or text_lower.startswith("warn ")):
+        return
+        
     if not can_give_warns(message.from_user.id):
         if not moderation_enabled:
             bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
@@ -785,10 +787,20 @@ def give_warn(message):
     
     if count >= 3:
         apply_restriction(target_id, "all", 30 * 24 * 60 * 60, "3 предупреждения", message.from_user.id)
-        text += (
-            f"\n🚫 <b>ПОЛЬЗОВАТЕЛЬ ЗАБАНЕН НА 1 МЕСЯЦ (30 дней)!</b>\n"
-            f"<i>Достигнут лимит в 3 варна.</i>"
-        )
+        
+        # РЕАЛЬНЫЙ БАН В TELEGRAM
+        try:
+            bot.kick_chat_member(message.chat.id, target_id, until_date=int(time.time()) + 30 * 24 * 60 * 60)
+            text += (
+                f"\n🚫 <b>ПОЛЬЗОВАТЕЛЬ ЗАБАНЕН НА 1 МЕСЯЦ (30 дней)!</b>\n"
+                f"<i>Достигнут лимит в 3 варна. Он был исключен из чата.</i>"
+            )
+        except Exception as e:
+            text += (
+                f"\n🚫 <b>ПОЛЬЗОВАТЕЛЬ ЗАБАНЕН НА 1 МЕСЯЦ (30 дней)!</b>\n"
+                f"<i>Достигнут лимит в 3 варна.</i>\n"
+                f"⚠️ <i>Не удалось кикнуть (нет прав админа?): {e}</i>"
+            )
         
     bot.reply_to(message, text, parse_mode="HTML")
 
@@ -863,44 +875,58 @@ def give_mute(message):
         return
         
     if not message.reply_to_message:
-        bot.reply_to(message, "❌ Чтобы выдать mute, ответьте на сообщение нарушителя и напишите: <code>mute 1ч Причина</code>", parse_mode="HTML")
+        bot.reply_to(message, "❌ Чтобы выдать mute, ответьте на сообщение нарушителя и напишите: <code>Mute 1 минута Причина</code>", parse_mode="HTML")
         return
         
     target_user = message.reply_to_message.from_user
     target_id = target_user.id
     target_name = target_user.first_name or "Игрок"
     
-    args = message.text.split(maxsplit=2)
-    if len(args) < 2:
-        bot.reply_to(message, "❌ Используйте: ответ + <code>mute 1ч Причина</code>", parse_mode="HTML")
+    # Парсим время: "Mute 1 минута Причина"
+    text_parts = message.text.split(maxsplit=3)
+    if len(text_parts) < 3:
+        bot.reply_to(message, "❌ Используйте: ответ + <code>Mute 1 минута Причина</code>", parse_mode="HTML")
         return
         
-    time_str = args[1].lower()
-    reason = args[2] if len(args) > 2 else "Без причины"
+    try:
+        amount = int(text_parts[1])
+        unit = text_parts[2].lower()
+        reason = text_parts[3] if len(text_parts) > 3 else "Без причины"
+    except ValueError:
+        bot.reply_to(message, "❌ Неверный формат. Пример: <code>Mute 1 час Спам</code>", parse_mode="HTML")
+        return
+
+    if "мин" in unit or "м" == unit:
+        duration = amount * 60
+    elif "час" in unit or "ч" in unit:
+        duration = amount * 3600
+    elif "дн" in unit or "д" in unit:
+        duration = amount * 86400
+    else:
+        bot.reply_to(message, "❌ Неизвестная единица времени. Используйте: минута, час, день.", parse_mode="HTML")
+        return
     
     if target_id == OWNER_ID or is_chief(target_id) or target_id in admins_list:
         bot.reply_to(message, "⛔ Нельзя выдавать мут администрации!")
         return
         
-    duration = 0
-    try:
-        if time_str.endswith("м"):
-            duration = int(time_str[:-1]) * 60
-        elif time_str.endswith("ч"):
-            duration = int(time_str[:-1]) * 3600
-        elif time_str.endswith("д"):
-            duration = int(time_str[:-1]) * 86400
-        else:
-            duration = int(time_str) * 60
-    except ValueError:
-        bot.reply_to(message, "❌ Неверный формат времени. Используйте: 30м, 1ч, 7д.")
-        return
-
     until = apply_restriction(target_id, "all", duration, reason, message.from_user.id)
+    
+    # РЕАЛЬНЫЙ МУТ В TELEGRAM
+    try:
+        bot.restrict_chat_member(
+            message.chat.id, 
+            target_id, 
+            can_send_messages=False,
+            until_date=int(time.time()) + duration
+        )
+        text = f"🔇 <b>ВЫДАН МУТ</b>\n"
+    except Exception as e:
+        text = f"🔇 <b>МУТ ВЫДАН В БОТЕ (нет прав в чате)</b>\n"
     
     bot.reply_to(
         message,
-        f"🔇 <b>ВЫДАН МУТ</b>\n"
+        f"{text}"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"👤 Нарушитель: <b>{html.escape(target_name)}</b>\n"
         f"📌 Причина: {html.escape(reason)}\n"
@@ -930,6 +956,19 @@ def remove_mute(message):
     target_name = target_user.first_name or "Игрок"
     
     if remove_restrictions(target_id):
+        # Размут в Telegram
+        try:
+            bot.restrict_chat_member(
+                message.chat.id, 
+                target_id, 
+                can_send_messages=True,
+                can_send_media_messages=True,
+                can_send_other_messages=True,
+                can_add_web_page_previews=True
+            )
+        except:
+            pass
+            
         bot.reply_to(message, f"✅ Мут с пользователя <b>{html.escape(target_name)}</b> снят.", parse_mode="HTML")
         try:
             bot.send_message(target_id, "📢 С вас были сняты все ограничения администрацией.")
@@ -937,6 +976,41 @@ def remove_mute(message):
             pass
     else:
         bot.reply_to(message, "ℹ️ У этого пользователя нет активных мутов.")
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "разбан")
+def unban_user(message):
+    if sleep_mode: return
+    if maintenance_mode: return
+    if not can_give_warns(message.from_user.id):
+        return
+        
+    if not message.reply_to_message:
+        bot.reply_to(message, "❌ Чтобы разбанить, ответьте на сообщение нарушителя и напишите: <code>разбан</code>", parse_mode="HTML")
+        return
+        
+    target_user = message.reply_to_message.from_user
+    target_id = target_user.id
+    target_name = target_user.first_name or "Игрок"
+    
+    # Снимаем все варны и муты
+    if str(target_id) in warns:
+        warns.pop(str(target_id))
+        save_warns()
+        
+    remove_restrictions(target_id)
+    
+    # Разбан в Telegram
+    try:
+        bot.unban_chat_member(message.chat.id, target_id)
+    except Exception as e:
+        bot.reply_to(message, f"⚠️ Ошибка разбана в Telegram: {e}")
+        return
+        
+    bot.reply_to(
+        message, 
+        f"✅ Пользователь <b>{html.escape(target_name)}</b> разбанен и его варны сняты.", 
+        parse_mode="HTML"
+    )
 
 # ==================================================
 # CALLBACKS (КНОПКИ)
@@ -1001,7 +1075,6 @@ def callbacks(call):
         bot.answer_callback_query(call.id, "⛔ Нет доступа.", show_alert=True)
         return
 
-    # АДМИНАМ ТОЖЕ БЛОКИРУЕМ КНОПКИ ПРИ ТЕХ РАБОТАХ
     if maintenance_mode and uid != OWNER_ID and not is_chief(uid) and data != "maintenance_toggle":
         bot.answer_callback_query(call.id)
         bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
