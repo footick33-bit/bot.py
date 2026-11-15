@@ -533,18 +533,21 @@ def restrictions_keyboard():
 def settings_keyboard():
     markup = types.InlineKeyboardMarkup()
     
+    # Кнопка тех. работ (Зеленый = выключено = хорошо)
     markup.add(types.InlineKeyboardButton(
-        "🛠 Технические работы: " + ("ВКЛ" if maintenance_mode else "ВЫКЛ"),
+        "🛠 Технические работы: " + ("🔴 ВКЛ" if maintenance_mode else "🟢 ВЫКЛ"),
         callback_data="maintenance_toggle"
     ))
     
+    # Кнопка спящего режима (Зеленый = включено = хорошо)
     markup.add(types.InlineKeyboardButton(
-        "💤 Отключить бота" if not sleep_mode else "▶️ Включить бота",
+        "💤 Спящий режим: " + ("🔴 ВКЛ" if sleep_mode else "🟢 ВЫКЛ"),
         callback_data="sleep_toggle"
     ))
     
+    # Кнопка модерации (Зеленый = включено = хорошо)
     markup.add(types.InlineKeyboardButton(
-        "⚖️ Команды модерации: " + ("ВКЛ" if moderation_enabled else "ВЫКЛ"),
+        "⚖️ Команды модерации: " + ("🟢 ВКЛ" if moderation_enabled else "🔴 ВЫКЛ"),
         callback_data="moderation_toggle"
     ))
     
@@ -604,7 +607,7 @@ def admin_menu(uid):
         f"🛠 Технические работы: "
         f"{'🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'}\n"
         f"💤 Спящий режим: {'🔴 ВКЛ' if sleep_mode else '🟢 ВЫКЛ'}\n"
-        f"⚖️ Модерация (варны/муты): {'🔴 ВКЛ' if moderation_enabled else '🟢 ВЫКЛ'}\n"
+        f"⚖️ Модерация (варны/муты): {'🟢 ВКЛ' if moderation_enabled else '🔴 ВЫКЛ'}\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "Выберите необходимый раздел.",
         parse_mode="HTML",
@@ -1219,7 +1222,7 @@ def callbacks(call):
         moderation_enabled = not moderation_enabled
         save_settings()
         log_admin_action(call.from_user, "Изменил режим модерации", {"enabled": moderation_enabled})
-        bot.send_message(uid, "⚖️ Команды модерации: " + ("🔴 ВКЛЮЧЕНЫ (варны/муты работают)" if moderation_enabled else "🟢 ВЫКЛЮЧЕНЫ (варны/муты заблокированы)"), reply_markup=settings_keyboard())
+        bot.send_message(uid, "⚖️ Команды модерации: " + ("🟢 ВКЛЮЧЕНЫ (варны/муты работают)" if moderation_enabled else "🔴 ВЫКЛЮЧЕНЫ (варны/муты заблокированы)"), reply_markup=settings_keyboard())
         return
 
     if data == "show_staff":
