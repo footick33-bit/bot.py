@@ -32,8 +32,8 @@ FORCED_TECHS = {8309209470}
 FORCED_NAMES = {
     6082286875: "@Staucori",
     2053473368: "@LoveHelsinki",
-    8309209470: "@Новый_Техотдел"
-}
+    8309209470: "@CMEPTb_OT_ALKO"
+}   
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 
