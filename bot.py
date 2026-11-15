@@ -66,7 +66,6 @@ active_games = {}
 action_logs = []
 message_logs = []
 
-# НОВОЕ: статус сервера (пусто = авто-режим)
 server_status = ""
 
 maintenance_mode = False
@@ -826,83 +825,6 @@ def cmd_leaders(message):
     bot.reply_to(message, text, parse_mode="HTML")
 
 # ==================================================
-# ОБРАЩЕНИЯ ИГРОКОВ (ЛС)
-# ==================================================
-
-@bot.message_handler(chat_types=["private"], content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation", "video_note", "contact", "location"])
-def player_messages(message):
-    if sleep_mode: return
-    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id) and not is_tech(message.from_user.id):
-        bot.send_message(message.from_user.id, get_maintenance_text(), parse_mode="HTML"); return
-    uid = message.from_user.id
-    text = (message.text or "").strip()
-    if text.lower() == "отмена":
-        waiting_for_admin_action.pop(uid, None)
-        waiting_for_player_action.pop(uid, None)
-        pending_restrictions.pop(uid, None)
-        bot.send_message(uid, "❌ Действие отменено.")
-        if has_full_access(uid): admin_menu(uid)
-        else: player_menu(uid)
-        return
-    if text.lower() == "/start": return
-    if has_full_access(uid) and uid not in waiting_for_player_action: return
-    register_user(message.from_user)
-    category = waiting_for_player_action.get(uid)
-    if not category:
-        if has_full_access(uid): bot.send_message(uid, "Сначала выберите действие в меню.")
-        else: bot.send_message(uid, "Сначала выберите действие в меню.", reply_markup=player_keyboard())
-        return
-    category_map = {"ЖАЛОБА": "complaint", "ВОПРОС": "question", "ИДЕЯ": "idea"}
-    restriction_type = category_map.get(category)
-    if not restriction_type:
-        waiting_for_player_action.pop(uid, None); return
-    restriction = get_active_restriction(uid, restriction_type)
-    if restriction:
-        bot.send_message(uid, f"🔇 <b>ОТПРАВКА ОГРАНИЧЕНА</b>\n📌 Причина: {html.escape(str(restriction.get('reason', 'Не указана')))}\n⏳ До: {format_time(restriction['until'])} МСК", parse_mode="HTML", reply_markup=player_keyboard())
-        waiting_for_player_action.pop(uid, None); return
-    if not has_full_access(uid):
-        now = time.time()
-        remaining = int(PLAYER_COOLDOWN - (now - last_player_submission.get(uid, 0)))
-        if remaining > 0:
-            bot.send_message(uid, f"⏳ Не отправляйте обращения слишком часто.\nПопробуйте через {remaining} сек."); return
-        last_player_submission[uid] = now
-    content = message.text or message.caption or f"[Вложение: {message.content_type}]"
-    if not content.strip() and message.content_type == "text":
-        bot.send_message(uid, "⚠️ Сообщение не может быть пустым."); return
-    icons = {"ЖАЛОБА": "📝", "ВОПРОС": "❓", "ИДЕЯ": "💡"}
-    icon = icons[category]
-    sender = html.escape(message.from_user.first_name or "Игрок")
-    username = html.escape(get_username(uid))
-    footer = f"━━━━━━━━━━━━━━━━━━━━\n👤 Отправитель: <b>{sender}</b>\n🔗 Username: {username}\n🆔 ID: <code>{uid}</code>\n🕒 Время МСК: <b>{message_time(message)}</b>"
-    add_message_log(f"{category} от {uid}: {content[:200]}")
-    try:
-        if message.content_type == "text":
-            bot.send_message(ADMIN_CHAT_ID, f"{icon} <b>НОВОЕ ОБРАЩЕНИЕ: {category}</b>\n{html.escape(message.text)}\n\n{footer}", parse_mode="HTML", message_thread_id=COMPLAINTS_TOPIC_ID)
-        else:
-            bot.forward_message(ADMIN_CHAT_ID, message.chat.id, message.message_id, message_thread_id=COMPLAINTS_TOPIC_ID)
-            bot.send_message(ADMIN_CHAT_ID, f"{icon} <b>НОВОЕ ОБРАЩЕНИЕ: {category}</b>\n{footer}", parse_mode="HTML", message_thread_id=COMPLAINTS_TOPIC_ID)
-    except Exception as error:
-        print("Ошибка отправки обращения:", error)
-        bot.send_message(uid, "⚠️ Не удалось передать обращение. Попробуйте позже."); return
-    waiting_for_player_action.pop(uid, None)
-    bot.send_message(uid, f"✅ <b>ОБРАЩЕНИЕ ПЕРЕДАНО</b>\n📌 Тип: {category}\n📨 Администрация получила ваше сообщение.", parse_mode="HTML", reply_markup=player_keyboard() if not has_full_access(uid) else admin_keyboard())
-
-@bot.message_handler(func=lambda m: m.chat.id == ADMIN_CHAT_ID, content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation"])
-def admin_group_reply(message):
-    if sleep_mode: return
-    if not message.reply_to_message or not message.from_user or not has_full_access(message.from_user.id): return
-    original = message.reply_to_message.text or message.reply_to_message.caption or ""
-    match = re.search(r"ID:\s*(?:<code>)?(\d+)", original)
-    if not match: return
-    target_id = int(match.group(1))
-    try:
-        bot.copy_message(target_id, message.chat.id, message.message_id)
-        bot.reply_to(message, "✉️ Ответ доставлен пользователю.")
-    except Exception as error:
-        print("Ошибка ответа игроку:", error)
-        bot.reply_to(message, "❌ Не удалось отправить ответ.")
-
-# ==================================================
 # ИГРЫ
 # ==================================================
 
@@ -940,7 +862,7 @@ def check_guess(message):
         bot.reply_to(message, f"🎉 <b>ПОБЕДА!</b> 🎉\n━━━━━━━━━━━━━━━━━━━━\n👤 {winner_name} угадал(а) число <b>{secret_number}</b>!\n🪙 Получено монет: <b>+1</b>\n🏆 Поздравляем!", parse_mode="HTML")
 
 # ==================================================
-# ОБРАБОТКА ОТВЕТОВ АДМИНА
+# ОБРАБОТКА ОТВЕТОВ АДМИНА (СТОИТ ДО player_messages!)
 # ==================================================
 
 @bot.message_handler(chat_types=["private"], content_types=["text"])
@@ -950,15 +872,18 @@ def admin_action_text(message):
     if not action: return
     if not has_full_access(uid): return
     text = (message.text or "").strip()
+    
     if text.lower() == "отмена":
         waiting_for_admin_action.pop(uid, None)
         admin_menu(uid); return
+        
     if action == "edit_rules":
         save_player_rules(text)
         waiting_for_admin_action.pop(uid, None)
         add_log("rules", "Обновлены правила игроков", uid)
         bot.send_message(uid, "✅ Правила обновлены.")
         admin_menu(uid); return
+        
     if action == "edit_status":
         global server_status
         server_status = text
@@ -966,6 +891,7 @@ def admin_action_text(message):
         add_log("status", f"Статус изменён: {text[:100]}", uid)
         bot.send_message(uid, f"✅ Статус обновлён:\n{html.escape(text)}")
         admin_menu(uid); return
+        
     roles_map = {
         "role_add": (admins_list, "Админ", True), "role_del": (admins_list, "Админ", False),
         "tech_add": (techs_list, "Техотдел", True), "tech_del": (techs_list, "Техотдел", False),
@@ -984,7 +910,7 @@ def admin_action_text(message):
             bot.send_message(uid, f"✅ {name} снят с {target}.")
         waiting_for_admin_action.pop(uid, None)
         admin_menu(uid); return
-    # Русский диалог ограничения
+        
     if action == "restriction_add_id":
         try: target = int(text)
         except ValueError:
@@ -993,6 +919,7 @@ def admin_action_text(message):
         waiting_for_admin_action[uid] = "restriction_add_scope"
         bot.send_message(uid, "Что запретить?\n1️⃣ жалобы\n2️⃣ вопросы\n3️⃣ идеи\n4️⃣ жалобы+вопросы\n5️⃣ всё\n\nНапишите: <code>жалобы</code>, <code>вопросы</code>, <code>идеи</code>, <code>жв</code> или <code>всё</code>", parse_mode="HTML")
         return
+        
     if action == "restriction_add_scope":
         scope_map = {
             "жалобы": "complaint", "жалоба": "complaint",
@@ -1008,6 +935,7 @@ def admin_action_text(message):
         waiting_for_admin_action[uid] = "restriction_add_minutes"
         bot.send_message(uid, "На сколько минут? (напишите число, например 60)")
         return
+        
     if action == "restriction_add_minutes":
         try: minutes = int(text)
         except ValueError:
@@ -1016,6 +944,7 @@ def admin_action_text(message):
         waiting_for_admin_action[uid] = "restriction_add_reason"
         bot.send_message(uid, "Причина? (напишите текст)")
         return
+        
     if action == "restriction_add_reason":
         data = pending_restrictions.get(uid, {})
         if not data.get("target") or not data.get("scope") or not data.get("minutes"):
@@ -1027,6 +956,7 @@ def admin_action_text(message):
         add_log("restriction", f"Выдан запрет {data['scope']} для {data['target']} до {format_time(until)}: {text}", uid)
         bot.send_message(uid, f"✅ Запрет выдан до {format_time(until)} МСК.\n📌 Причина: {html.escape(text)}")
         admin_menu(uid); return
+        
     if action == "restriction_remove":
         try: target = int(text)
         except ValueError:
@@ -1036,12 +966,120 @@ def admin_action_text(message):
         bot.send_message(uid, "✅ Снято.")
         waiting_for_admin_action.pop(uid, None)
         admin_menu(uid); return
+        
     if action == "search":
         try: target = int(text)
         except ValueError:
             bot.send_message(uid, "❌ Введите ID цифрами."); return
         waiting_for_admin_action.pop(uid, None)
         show_logs(uid, search_id=target); return
+
+# ==================================================
+# ОБРАЩЕНИЯ ИГРОКОВ (ЛС) - СТОИТ ПОСЛЕ admin_action_text
+# ==================================================
+
+@bot.message_handler(chat_types=["private"], content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation", "video_note", "contact", "location"])
+def player_messages(message):
+    if sleep_mode: return
+    uid = message.from_user.id
+    
+    # Защита: если админ в режиме ввода, не перехватываем
+    if uid in waiting_for_admin_action:
+        return
+
+    if maintenance_mode and uid != OWNER_ID and not is_chief(uid) and not is_tech(uid):
+        bot.send_message(uid, get_maintenance_text(), parse_mode="HTML"); return
+        
+    text = (message.text or "").strip()
+    
+    if text.lower() == "статус":
+        bot.send_message(uid, get_full_status(), parse_mode="HTML")
+        return
+        
+    if text.lower().startswith("статус ") and can_edit_status(uid):
+        global server_status
+        new_status = text[7:].strip()
+        if new_status:
+            server_status = new_status
+            add_log("status", f"Статус изменён: {new_status[:100]}", uid)
+            bot.send_message(uid, f"✅ Статус обновлён:\n{html.escape(new_status)}")
+        return
+
+    if text.lower() == "отмена":
+        waiting_for_player_action.pop(uid, None)
+        pending_restrictions.pop(uid, None)
+        bot.send_message(uid, "❌ Действие отменено.")
+        if has_full_access(uid): admin_menu(uid)
+        else: player_menu(uid)
+        return
+        
+    if text.lower() == "/start": return
+    
+    if has_full_access(uid) and uid not in waiting_for_player_action: return
+    
+    register_user(message.from_user)
+    category = waiting_for_player_action.get(uid)
+    if not category:
+        if has_full_access(uid): bot.send_message(uid, "Сначала выберите действие в меню.")
+        else: bot.send_message(uid, "Сначала выберите действие в меню.", reply_markup=player_keyboard())
+        return
+        
+    category_map = {"ЖАЛОБА": "complaint", "ВОПРОС": "question", "ИДЕЯ": "idea"}
+    restriction_type = category_map.get(category)
+    if not restriction_type:
+        waiting_for_player_action.pop(uid, None); return
+        
+    restriction = get_active_restriction(uid, restriction_type)
+    if restriction:
+        bot.send_message(uid, f"🔇 <b>ОТПРАВКА ОГРАНИЧЕНА</b>\n📌 Причина: {html.escape(str(restriction.get('reason', 'Не указана')))}\n⏳ До: {format_time(restriction['until'])} МСК", parse_mode="HTML", reply_markup=player_keyboard())
+        waiting_for_player_action.pop(uid, None); return
+        
+    if not has_full_access(uid):
+        now = time.time()
+        remaining = int(PLAYER_COOLDOWN - (now - last_player_submission.get(uid, 0)))
+        if remaining > 0:
+            bot.send_message(uid, f"⏳ Не отправляйте обращения слишком часто.\nПопробуйте через {remaining} сек."); return
+        last_player_submission[uid] = now
+        
+    content = message.text or message.caption or f"[Вложение: {message.content_type}]"
+    if not content.strip() and message.content_type == "text":
+        bot.send_message(uid, "⚠️ Сообщение не может быть пустым."); return
+        
+    icons = {"ЖАЛОБА": "📝", "ВОПРОС": "❓", "ИДЕЯ": "💡"}
+    icon = icons[category]
+    sender = html.escape(message.from_user.first_name or "Игрок")
+    username = html.escape(get_username(uid))
+    footer = f"━━━━━━━━━━━━━━━━━━━━\n👤 Отправитель: <b>{sender}</b>\n🔗 Username: {username}\n🆔 ID: <code>{uid}</code>\n🕒 Время МСК: <b>{message_time(message)}</b>"
+    
+    add_message_log(f"{category} от {uid}: {content[:200]}")
+    
+    try:
+        if message.content_type == "text":
+            bot.send_message(ADMIN_CHAT_ID, f"{icon} <b>НОВОЕ ОБРАЩЕНИЕ: {category}</b>\n{html.escape(message.text)}\n\n{footer}", parse_mode="HTML", message_thread_id=COMPLAINTS_TOPIC_ID)
+        else:
+            bot.forward_message(ADMIN_CHAT_ID, message.chat.id, message.message_id, message_thread_id=COMPLAINTS_TOPIC_ID)
+            bot.send_message(ADMIN_CHAT_ID, f"{icon} <b>НОВОЕ ОБРАЩЕНИЕ: {category}</b>\n{footer}", parse_mode="HTML", message_thread_id=COMPLAINTS_TOPIC_ID)
+    except Exception as error:
+        print("Ошибка отправки обращения:", error)
+        bot.send_message(uid, "⚠️ Не удалось передать обращение. Попробуйте позже."); return
+        
+    waiting_for_player_action.pop(uid, None)
+    bot.send_message(uid, f"✅ <b>ОБРАЩЕНИЕ ПЕРЕДАНО</b>\n📌 Тип: {category}\n📨 Администрация получила ваше сообщение.", parse_mode="HTML", reply_markup=player_keyboard() if not has_full_access(uid) else admin_keyboard())
+
+@bot.message_handler(func=lambda m: m.chat.id == ADMIN_CHAT_ID, content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation"])
+def admin_group_reply(message):
+    if sleep_mode: return
+    if not message.reply_to_message or not message.from_user or not has_full_access(message.from_user.id): return
+    original = message.reply_to_message.text or message.reply_to_message.caption or ""
+    match = re.search(r"ID:\s*(?:<code>)?(\d+)", original)
+    if not match: return
+    target_id = int(match.group(1))
+    try:
+        bot.copy_message(target_id, message.chat.id, message.message_id)
+        bot.reply_to(message, "✉️ Ответ доставлен пользователю.")
+    except Exception as error:
+        print("Ошибка ответа игроку:", error)
+        bot.reply_to(message, "❌ Не удалось отправить ответ.")
 
 # ==================================================
 # CALLBACKS
