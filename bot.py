@@ -1,6 +1,5 @@
 import os
 import re
-import json
 import html
 import time
 import random
@@ -462,6 +461,8 @@ def give_warn(message):
     target_id = target_user.id
     target_name = target_user.first_name or "Игрок"
     
+    register_user(target_user)
+    
     reason = message.text[4:].strip()
     if not reason:
         reason = "Без причины"
@@ -549,6 +550,7 @@ def check_my_warns(message):
     
     target_user = message.from_user
     target_id = target_user.id
+    register_user(target_user)
 
     user_warns = get_user_warns(target_id)
     
@@ -624,6 +626,8 @@ def give_mute(message):
     target_user = message.reply_to_message.from_user
     target_id = target_user.id
     target_name = target_user.first_name or "Игрок"
+    
+    register_user(target_user)
     
     text_parts = message.text.split(maxsplit=3)
     if len(text_parts) < 3:
@@ -790,6 +794,7 @@ def cmd_economy_add(message):
     try:
         amount = int(message.text.split()[1])
         target_id = message.reply_to_message.from_user.id
+        register_user(message.reply_to_message.from_user)
         add_coins(target_id, amount)
         bot.reply_to(message, f"✅ Пользователю {html.escape(get_display_name(target_id))} выдано {amount} 🪙")
     except: pass
@@ -978,6 +983,7 @@ def start_guess_game(message):
         return
         
     chat_id = message.chat.id
+    register_user(message.from_user)
     
     if chat_id in active_games:
         bot.reply_to(message, "⚠️ Игра уже идет! Попробуйте угадать текущее число.")
@@ -1004,6 +1010,7 @@ def check_guess(message):
     chat_id = message.chat.id
     guess = int(message.text)
     secret_number = active_games[chat_id]
+    register_user(message.from_user)
     
     if guess < 1 or guess > 100:
         return
@@ -1111,8 +1118,36 @@ def callbacks(call):
         bot.send_message(uid, f"🎲 Угадай число: {'ВКЛ' if games_enabled else 'ВЫКЛ'}", reply_markup=games_keyboard())
         return
 
+    # Персонал
+    if data == "section_staff":
+        if not can_manage_staff(uid): return
+        bot.send_message(uid, "<b>👥 УПРАВЛЕНИЕ ПЕРСОНАЛОМ</b>", parse_mode="HTML", reply_markup=staff_keyboard())
+        return
     if data == "show_staff": show_staff(uid, admin=True); return
-    if data == "admin_rules": bot.send_message(uid, ADMIN_RULES, parse_mode="HTML"); return
+
+    # Обращения
+    if data == "section_logs":
+        bot.send_message(uid, "<b>📨 ЖУРНАЛЫ</b>", parse_mode="HTML", reply_markup=logs_keyboard())
+        return
+    if data == "logs_actions":
+        show_logs(uid, "admin_action")
+        return
+    if data == "logs_messages":
+        show_logs(uid)
+        return
+    if data == "search_logs":
+        waiting_for_admin_action[uid] = "search"
+        bot.send_message(uid, "Введите ID.")
+        return
+
+    # Ограничения
+    if data == "section_restrictions":
+        if not can_manage_restrictions(uid): return
+        bot.send_message(uid, "<b>🔇 ОГРАНИЧЕНИЯ</b>", parse_mode="HTML", reply_markup=restrictions_keyboard())
+        return
+    if data == "restriction_list":
+        show_restrictions(uid)
+        return
 
 # ==================================================
 # ЗАПУСК
