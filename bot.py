@@ -27,10 +27,10 @@ FORCED_PLAYERS = set()
 FORCED_CHIEFS = {6082286875}
 FORCED_ADMINS = {2053473368}
 
-# ЖЕСТКИЕ ИМЕНА (Будут отображаться даже если они не писали боту)
+# ЖЕСТКИЕ ИМЕНА
 FORCED_NAMES = {
-    6082286875: "@Staucori",      # Главный создатель
-    2053473368: "@LoveHelsinki"   # Администратор
+    6082286875: "@Staucori",
+    2053473368: "@LoveHelsinki"
 }
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
@@ -66,6 +66,7 @@ SETTINGS_FILE = path("settings.json")
 LOGS_FILE = path("logs.jsonl")
 RULES_FILE = path("rules.json")
 WARNS_FILE = path("warns.json")
+ECONOMY_FILE = path("economy.json")
 
 # ==================================================
 # ДАННЫЕ
@@ -78,6 +79,7 @@ techs_list = set()
 users = {}
 restrictions = {}
 warns = {}
+economy = {}
 
 waiting_for_admin_action = {}
 waiting_for_player_action = {}
@@ -109,6 +111,13 @@ def load_warns():
 
 def save_warns():
     save_json(WARNS_FILE, warns)
+
+def load_economy():
+    global economy
+    economy = load_json(ECONOMY_FILE, {})
+
+def save_economy():
+    save_json(ECONOMY_FILE, economy)
 
 # ==================================================
 # ВРЕМЯ
@@ -222,13 +231,11 @@ def register_user(user):
     save_json(USERS_FILE, users)
 
 def get_name(uid):
-    # Если это закрепленный человек, показываем его юзернейм из кода
     if uid in FORCED_NAMES:
         return FORCED_NAMES[uid]
     return users.get(str(uid), {}).get("name", "Неизвестно")
 
 def get_username(uid):
-    # Если это закрепленный, возвращаем пустую строку (чтобы не дублировать)
     if uid in FORCED_NAMES:
         return ""
     username = users.get(str(uid), {}).get("username", "")
@@ -243,6 +250,14 @@ def find_user(value):
         if data.get("username", "").lower() == username:
             return int(uid)
     return None
+
+def get_user_coins(uid):
+    return economy.get(str(uid), 0)
+
+def add_coins(uid, amount):
+    uid_str = str(uid)
+    economy[uid_str] = economy.get(uid_str, 0) + amount
+    save_economy()
 
 # ==================================================
 # ЖУРНАЛЫ
@@ -577,10 +592,7 @@ def staff_text():
         for uid in sorted(members):
             name = get_name(uid)
             username = get_username(uid)
-            
-            # Формируем строку: если юзернейм есть, пишем его, иначе имя
             display = username if username else name
-            
             output.append(
                 f"👤 {html.escape(display)}\n"
                 f"🆔 <code>{uid}</code>"
@@ -655,6 +667,7 @@ users = load_json(USERS_FILE, {})
 load_roles()
 load_restrictions()
 load_warns()
+load_economy()
 load_settings()
 
 # ==================================================
@@ -708,7 +721,10 @@ def group_word_commands(message):
     text = (
         "🤖 <b>ДОСТУПНЫЕ КОМАНДЫ НА ЭТОМ СЕРВЕРЕ</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "🎲 <b>угадай</b> (или <b>число</b>) — запустить игру «Угадай число» (1-100).\n"
+        "🎲 <b>угадай</b> — запустить игру «Угадай число» (за победу дают 1 монету).\n"
+        "🛒 <b>магазин</b> — купить бафы и бусты.\n"
+        "🏆 <b>лидеры</b> — топ игроков по монетам.\n"
+        "💰 <b>баланс</b> — узнать свои монеты.\n"
         "📊 <b>my warns</b> — показать ваши активные предупреждения.\n\n"
     )
     
@@ -1087,6 +1103,57 @@ def unban_user(message):
         f"✅ Пользователь <b>{html.escape(target_name)}</b> разбанен и его варны сняты.", 
         parse_mode="HTML"
     )
+
+# ==================================================
+# ЭКОНОМИКА (МОНЕТЫ, МАГАЗИН, ЛИДЕРЫ)
+# ==================================================
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["баланс", "монеты"])
+def cmd_balance(message):
+    if sleep_mode or maintenance_mode: return
+    uid = message.from_user.id
+    register_user(message.from_user)
+    
+    coins = get_user_coins(uid)
+    bot.reply_to(
+        message,
+        f"💰 <b>ВАШ БАЛАНС</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"👤 {html.escape(message.from_user.first_name)}\n"
+        f"🪙 Монет: <b>{coins}</b>",
+        parse_mode="HTML"
+    )
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "магазин")
+def cmd_shop(message):
+    if sleep_mode or maintenance_mode: return
+    bot.reply_to(
+        message,
+        f"🛒 <b>МАГАЗИН БАФОВ</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"😔 Пока что тут пусто... Скоро здесь появятся крутые бусты и роли!\n\n"
+        f"<i>Следите за обновлениями.</i>",
+        parse_mode="HTML"
+    )
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "лидеры")
+def cmd_leaders(message):
+    if sleep_mode or maintenance_mode: return
+    
+    if not economy:
+        bot.reply_to(message, "🏆 Пока что никто не заработал монет. Сыграйте в «Угадай число»!")
+        return
+        
+    sorted_econ = sorted(economy.items(), key=lambda x: x[1], reverse=True)
+    
+    text = "🏆 <b>ТОП ИГРОКОВ ПО МОНЕТАМ</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+    
+    for i, (uid_str, coins) in enumerate(sorted_econ[:10], 1):
+        uid = int(uid_str)
+        name = get_name(uid)
+        text += f"{i}. {html.escape(name)} — <b>{coins} 🪙</b>\n"
+        
+    bot.reply_to(message, text, parse_mode="HTML")
 
 # ==================================================
 # CALLBACKS (КНОПКИ)
@@ -1680,7 +1747,7 @@ def admin_group_reply(message):
         bot.reply_to(message, "❌ Не удалось отправить ответ.")
 
 # ==================================================
-# ИГРА "УГАДАЙ ЧИСЛО" (2 ЭТАП)
+# ИГРА "УГАДАЙ ЧИСЛО"
 # ==================================================
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["угадай", "число"])
@@ -1705,15 +1772,14 @@ def start_guess_game(message):
         "━━━━━━━━━━━━━━━━━━━━\n"
         "Я загадал число от <b>1 до 100</b>.\n"
         "Пишите свои варианты в чат!\n\n"
-        "<i>Я буду подсказывать: «Больше» или «Меньше».</i>",
+        "<i>За победу вы получите 1 монету!</i>",
         parse_mode="HTML"
     )
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.chat.id in active_games and m.text and m.text.isdigit())
 def check_guess(message):
     if sleep_mode: return
-    if maintenance_mode:
-        return
+    if maintenance_mode: return
         
     chat_id = message.chat.id
     guess = int(message.text)
@@ -1728,13 +1794,18 @@ def check_guess(message):
         bot.reply_to(message, f"📈 Число <b>меньше</b>, чем {guess}.", parse_mode="HTML")
     else:
         del active_games[chat_id]
+        winner_uid = message.from_user.id
         winner_name = html.escape(message.from_user.first_name or "Игрок")
+        
+        # Начисляем 1 монету
+        add_coins(winner_uid, 1)
         
         bot.reply_to(
             message,
             f"🎉 <b>ПОБЕДА!</b> 🎉\n"
             f"━━━━━━━━━━━━━━━━━━━━\n"
             f"👤 {winner_name} угадал(а) число <b>{secret_number}</b>!\n"
+            f"🪙 Получено монет: <b>+1</b>\n"
             f"🏆 Поздравляем!",
             parse_mode="HTML"
         )
