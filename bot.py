@@ -26,11 +26,13 @@ COMPLAINTS_TOPIC_ID = 936
 FORCED_PLAYERS = set()
 FORCED_CHIEFS = {6082286875}
 FORCED_ADMINS = {2053473368}
+FORCED_TECHS = {8309209470}
 
 # ЖЕСТКИЕ ИМЕНА
 FORCED_NAMES = {
     6082286875: "@Staucori",
-    2053473368: "@LoveHelsinki"
+    2053473368: "@LoveHelsinki",
+    8309209470: "@Новый_Техотдел"
 }
 
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
@@ -148,6 +150,7 @@ def save_roles():
     
     chiefs_list.update(FORCED_CHIEFS)
     admins_list.update(FORCED_ADMINS)
+    techs_list.update(FORCED_TECHS)
 
     save_json(ROLES_FILE, {
         "owner": OWNER_ID,
@@ -171,6 +174,7 @@ def load_roles():
     techs_list.add(OWNER_ID)
     chiefs_list.update(FORCED_CHIEFS)
     admins_list.update(FORCED_ADMINS)
+    techs_list.update(FORCED_TECHS)
     save_roles()
 
 def is_chief(uid):
@@ -233,7 +237,8 @@ def register_user(user):
 def get_name(uid):
     if uid in FORCED_NAMES:
         return FORCED_NAMES[uid]
-    return users.get(str(uid), {}).get("name", "Неизвестно")
+    data = users.get(str(uid), {})
+    return data.get("name") or data.get("username") or str(uid)
 
 def get_username(uid):
     if uid in FORCED_NAMES:
@@ -691,7 +696,7 @@ def start(message):
         else:
             return
             
-    if maintenance_mode and uid != OWNER_ID and not is_chief(uid):
+    if maintenance_mode and uid != OWNER_ID and not is_chief(uid) and not is_tech(uid):
         bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
         return
 
@@ -707,7 +712,7 @@ def start(message):
 @bot.message_handler(commands=["myrole"])
 def myrole(message):
     if sleep_mode: return
-    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id): return
+    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id) and not is_tech(message.from_user.id): return
     register_user(message.from_user)
     bot.reply_to(message, f"🏷 Ваша роль: <b>{get_role(message.from_user.id)}</b>\n🆔 <code>{message.from_user.id}</code>", parse_mode="HTML")
 
@@ -1179,7 +1184,7 @@ def callbacks(call):
     }
 
     if data in player_buttons or data in ("player_staff", "player_rules"):
-        if maintenance_mode and uid != OWNER_ID and not is_chief(uid):
+        if maintenance_mode and uid != OWNER_ID and not is_chief(uid) and not is_tech(uid):
             bot.answer_callback_query(call.id)
             bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
             return
@@ -1218,7 +1223,7 @@ def callbacks(call):
         bot.answer_callback_query(call.id, "⛔ Нет доступа.", show_alert=True)
         return
 
-    if maintenance_mode and uid != OWNER_ID and not is_chief(uid) and data != "maintenance_toggle":
+    if maintenance_mode and uid != OWNER_ID and not is_chief(uid) and not is_tech(uid) and data != "maintenance_toggle":
         bot.answer_callback_query(call.id)
         bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
         return
@@ -1288,6 +1293,9 @@ def callbacks(call):
         bot.send_message(uid, "<b>🔇 УПРАВЛЕНИЕ ОГРАНИЧЕНИЯМИ</b>", parse_mode="HTML", reply_markup=restrictions_keyboard())
         return
     if data == "section_settings":
+        if not can_manage_maintenance(uid):
+            bot.send_message(uid, "⛔ Настройки доступны только Владельцу, Главному создателю и Техотделу.")
+            return
         bot.send_message(uid, "<b>🛠 НАСТРОЙКИ</b>", parse_mode="HTML", reply_markup=settings_keyboard())
         return
 
@@ -1452,7 +1460,7 @@ def callbacks(call):
 @bot.message_handler(chat_types=["private"], func=lambda m: has_full_access(m.from_user.id), content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation"])
 def admin_messages(message):
     if sleep_mode: return
-    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id): return
+    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id) and not is_tech(message.from_user.id): return
         
     uid = message.from_user.id
     register_user(message.from_user)
@@ -1601,6 +1609,10 @@ def admin_messages(message):
         bot.send_message(uid, "⛔ Этого пользователя нельзя изменить, он закреплён как Администратор.")
         waiting_for_admin_action.pop(uid, None)
         return
+    if target_id in FORCED_TECHS:
+        bot.send_message(uid, "⛔ Этого пользователя нельзя изменить, он закреплён как Техотдел.")
+        waiting_for_admin_action.pop(uid, None)
+        return
 
     old_role = get_role(target_id)
     if action == "add":
@@ -1641,7 +1653,7 @@ def admin_messages(message):
 @bot.message_handler(chat_types=["private"], content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation", "video_note", "contact", "location"])
 def player_messages(message):
     if sleep_mode: return
-    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id):
+    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id) and not is_tech(message.from_user.id):
         bot.send_message(message.from_user.id, get_maintenance_text(), parse_mode="HTML")
         return
         
