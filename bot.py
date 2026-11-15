@@ -76,8 +76,7 @@ warns = {}
 waiting_for_admin_action = {}
 waiting_for_player_action = {}
 pending_restrictions = {}
-active_games = {} # Обычная (1-100)
-mega_games = {}   # Мега (1-1000)
+active_games = {}
 
 # РЕЖИМЫ
 maintenance_mode = False
@@ -693,7 +692,6 @@ def group_word_commands(message):
         "🤖 <b>ДОСТУПНЫЕ КОМАНДЫ НА ЭТОМ СЕРВЕРЕ</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "🎲 <b>угадай</b> (или <b>число</b>) — запустить игру «Угадай число» (1-100).\n"
-        "🧠 <b>мега</b> — запустить игру «Мега число» (1-1000).\n"
         "📊 <b>my warns</b> — показать ваши активные предупреждения.\n\n"
     )
     
@@ -706,6 +704,7 @@ def group_word_commands(message):
             "🔍 <b>Warns @username</b> — посмотреть варны человека.\n"
             "🔇 <b>Mute 1 минута Причина</b> — выдать мут.\n"
             "🔊 <b>unmute</b> — снять ограничения.\n"
+            "👢 <b>кик</b> — исключить из чата (без бана).\n"
             "🔓 <b>разбан</b> — разбанить пользователя.\n\n"
         )
     
@@ -1009,6 +1008,35 @@ def remove_mute(message):
             pass
     else:
         bot.reply_to(message, "ℹ️ У этого пользователя нет активных мутов.")
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "кик")
+def kick_user(message):
+    if sleep_mode: return
+    if maintenance_mode: return
+    if not can_give_warns(message.from_user.id):
+        return
+        
+    if not message.reply_to_message:
+        bot.reply_to(message, "❌ Чтобы кикнуть, ответьте на сообщение нарушителя и напишите: <code>кик</code>", parse_mode="HTML")
+        return
+        
+    target_user = message.reply_to_message.from_user
+    target_id = target_user.id
+    target_name = target_user.first_name or "Игрок"
+    
+    if target_id == OWNER_ID or is_chief(target_id) or target_id in admins_list:
+        bot.reply_to(message, "⛔ Нельзя кикать администрацию!")
+        return
+        
+    try:
+        bot.kick_chat_member(message.chat.id, target_id)
+        bot.reply_to(
+            message, 
+            f"👢 Пользователь <b>{html.escape(target_name)}</b> был исключен из чата.", 
+            parse_mode="HTML"
+        )
+    except Exception as e:
+        bot.reply_to(message, f"⚠️ Не удалось кикнуть (нет прав админа?): {e}")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "разбан")
 def unban_user(message):
@@ -1635,7 +1663,7 @@ def admin_group_reply(message):
         bot.reply_to(message, "❌ Не удалось отправить ответ.")
 
 # ==================================================
-# ИГРЫ: УГАДАЙ ЧИСЛО И МЕГА ЧИСЛО
+# ИГРА "УГАДАЙ ЧИСЛО" (2 ЭТАП)
 # ==================================================
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["угадай", "число"])
@@ -1647,7 +1675,7 @@ def start_guess_game(message):
         
     chat_id = message.chat.id
     
-    if chat_id in active_games or chat_id in mega_games:
+    if chat_id in active_games:
         bot.reply_to(message, "⚠️ Игра уже идет! Попробуйте угадать текущее число.")
         return
         
@@ -1664,10 +1692,11 @@ def start_guess_game(message):
         parse_mode="HTML"
     )
 
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.isdigit() and m.chat.id in active_games)
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.chat.id in active_games and m.text and m.text.isdigit())
 def check_guess(message):
     if sleep_mode: return
-    if maintenance_mode: return
+    if maintenance_mode:
+        return
         
     chat_id = message.chat.id
     guess = int(message.text)
@@ -1682,61 +1711,6 @@ def check_guess(message):
         bot.reply_to(message, f"📈 Число <b>меньше</b>, чем {guess}.", parse_mode="HTML")
     else:
         del active_games[chat_id]
-        winner_name = html.escape(message.from_user.first_name or "Игрок")
-        
-        bot.reply_to(
-            message,
-            f"🎉 <b>ПОБЕДА!</b> 🎉\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"👤 {winner_name} угадал(а) число <b>{secret_number}</b>!\n"
-            f"🏆 Поздравляем!",
-            parse_mode="HTML"
-        )
-
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["мега", "мега число"])
-def start_mega_game(message):
-    if sleep_mode: return
-    if maintenance_mode:
-        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
-        return
-        
-    chat_id = message.chat.id
-    
-    if chat_id in active_games or chat_id in mega_games:
-        bot.reply_to(message, "⚠️ Игра уже идет! Попробуйте угадать текущее число.")
-        return
-        
-    secret_number = random.randint(1, 1000)
-    mega_games[chat_id] = secret_number
-    
-    bot.reply_to(
-        message,
-        "🧠 <b>МЕГА ЧИСЛО</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "Я загадал число от <b>1 до 1000</b>.\n"
-        "Пишите свои варианты в чат!\n\n"
-        "<i>Я буду подсказывать: «Больше» или «Меньше».</i>",
-        parse_mode="HTML"
-    )
-
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.isdigit() and m.chat.id in mega_games)
-def check_mega_guess(message):
-    if sleep_mode: return
-    if maintenance_mode: return
-        
-    chat_id = message.chat.id
-    guess = int(message.text)
-    secret_number = mega_games[chat_id]
-    
-    if guess < 1 or guess > 1000:
-        return
-        
-    if guess < secret_number:
-        bot.reply_to(message, f"📉 Число <b>больше</b>, чем {guess}.", parse_mode="HTML")
-    elif guess > secret_number:
-        bot.reply_to(message, f"📈 Число <b>меньше</b>, чем {guess}.", parse_mode="HTML")
-    else:
-        del mega_games[chat_id]
         winner_name = html.escape(message.from_user.first_name or "Игрок")
         
         bot.reply_to(
