@@ -733,6 +733,7 @@ def give_warn(message):
     if maintenance_mode: return
     
     text_lower = message.text.lower()
+    # Жесткая проверка: обрабатываем ТОЛЬКО "warn" или "warn <текст>", но НЕ "warns"
     if not (text_lower == "warn" or text_lower.startswith("warn ")):
         return
         
