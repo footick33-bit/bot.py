@@ -63,12 +63,14 @@ waiting_for_player_action = {}
 pending_restrictions = {}
 active_games = {}
 
+action_logs = []
+message_logs = []
+
 maintenance_mode = False
 sleep_mode = False 
 moderation_enabled = True 
 games_enabled = True
 
-# Инициализация ролей
 techs_list.add(OWNER_ID)
 chiefs_list.update(FORCED_CHIEFS)
 admins_list.update(FORCED_ADMINS)
@@ -115,7 +117,7 @@ def get_role(uid):
     return "👤 Игрок"
 
 # ==================================================
-# ПОЛЬЗОВАТЕЛИ И ЛИДЕРЫ
+# ПОЛЬЗОВАТЕЛИ
 # ==================================================
 
 def user_info(user):
@@ -154,11 +156,38 @@ def add_coins(uid, amount):
     economy[uid_str] = max(0, economy.get(uid_str, 0) + amount)
 
 # ==================================================
-# ЖУРНАЛЫ И ОГРАНИЧЕНИЯ
+# ЛОГИ
 # ==================================================
 
+def add_log(category, text, admin_id=None):
+    with log_lock:
+        action_logs.append({"time": int(time.time()), "category": category, "text": text, "admin_id": admin_id})
+        del action_logs[:-500]
+
+def add_message_log(text):
+    with log_lock:
+        message_logs.append({"time": int(time.time()), "text": text})
+        del message_logs[:-500]
+
 def show_logs(uid, category=None, search_id=None):
-    bot.send_message(uid, "📭 Записей пока нет (логи временно отключены).")
+    with log_lock:
+        source = message_logs if category == "messages" else action_logs
+        if search_id is not None:
+            items = [x for x in source if str(search_id) in x["text"]][-30:]
+        else:
+            items = source[-30:]
+    if not items:
+        bot.send_message(uid, "📭 Записей нет.")
+        return
+    title = "📨 ВСЕ ОБРАЩЕНИЯ" if category == "messages" else "⚙️ ЖУРНАЛ ДЕЙСТВИЙ"
+    out = f"<b>{title}</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+    for x in reversed(items):
+        out += f"🕒 {format_time(x['time'])} МСК\n{html.escape(x['text'])}\n\n"
+    bot.send_message(uid, out[:4000], parse_mode="HTML")
+
+# ==================================================
+# ОГРАНИЧЕНИЯ
+# ==================================================
 
 def get_active_restriction(uid, category):
     data = restrictions.get(str(uid))
@@ -247,11 +276,8 @@ ADMIN_RULES = (
 
 rules_data = {"player_rules": DEFAULT_PLAYER_RULES}
 
-def get_player_rules():
-    return rules_data.get("player_rules", DEFAULT_PLAYER_RULES)
-
-def save_player_rules(value):
-    rules_data["player_rules"] = value
+def get_player_rules(): return rules_data.get("player_rules", DEFAULT_PLAYER_RULES)
+def save_player_rules(value): rules_data["player_rules"] = value
 
 def player_rules_keyboard():
     markup = types.InlineKeyboardMarkup(row_width=2)
@@ -357,8 +383,7 @@ def staff_text():
         if not members: continue
         output.append(f"<b>{title}</b>\n━━━━━━━━━━━━━━━━━━━━")
         for uid in sorted(members):
-            display = get_display_name(uid)
-            output.append(f"👤 {html.escape(display)}\n🆔 <code>{uid}</code>")
+            output.append(f"👤 {html.escape(get_display_name(uid))}\n🆔 <code>{uid}</code>")
     return "\n\n".join(output) or "Состав пока пуст."
 
 def show_staff(uid, admin=False):
@@ -368,11 +393,7 @@ def player_menu(uid):
     bot.send_message(uid, "<b>✨ ПРИЁМНАЯ АДМИНИСТРАЦИИ</b>\n📝 Жалоба — сообщить о нарушении.\n❓ Вопрос — задать вопрос администрации.\n💡 Идея — предложить улучшение бота.\n👥 Весь стафф — список сотрудников.\n📜 Правила — правила использования.", parse_mode="HTML", reply_markup=player_keyboard())
 
 def admin_menu(uid):
-    bot.send_message(
-        uid,
-        f"<b>⚙️ ЦЕНТР УПРАВЛЕНИЯ</b>\n👤 {html.escape(get_display_name(uid))}\n🏷 Роль: <b>{get_role(uid)}</b>\n🕒 {current_time()} МСК\n🛠 Технические работы: {'🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'}\n💤 Спящий режим: {'🔴 ВКЛ' if sleep_mode else '🟢 ВЫКЛ'}\n⚖️ Модерация: {'🟢 ВКЛ' if moderation_enabled else '🔴 ВЫКЛ'}\n🎮 Игры: {'🟢 ВКЛ' if games_enabled else '🔴 ВЫКЛ'}",
-        parse_mode="HTML", reply_markup=admin_keyboard()
-    )
+    bot.send_message(uid, f"<b>⚙️ ЦЕНТР УПРАВЛЕНИЯ</b>\n👤 {html.escape(get_display_name(uid))}\n🏷 Роль: <b>{get_role(uid)}</b>\n🕒 {current_time()} МСК\n🛠 Технические работы: {'🔴 ВКЛЮЧЕНЫ' if maintenance_mode else '🟢 ВЫКЛЮЧЕНЫ'}\n💤 Спящий режим: {'🔴 ВКЛ' if sleep_mode else '🟢 ВЫКЛ'}\n⚖️ Модерация: {'🟢 ВКЛ' if moderation_enabled else '🔴 ВЫКЛ'}\n🎮 Игры: {'🟢 ВКЛ' if games_enabled else '🔴 ВЫКЛ'}", parse_mode="HTML", reply_markup=admin_keyboard())
 
 def get_maintenance_text():
     return "━━━━━━━━━━━━━━━━━━━━━━\n🔧 <b>ВЕДУТСЯ ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n━━━━━━━━━━━━━━━━━━━━━━\n\n⚙️ Бот временно недоступен. Попробуйте позже.\n\n━━━━━━━━━━━━━━━━━━━━━━\n🔴 Приносим извинения!\n━━━━━━━━━━━━━━━━━━━━━━"
@@ -382,14 +403,13 @@ def get_maintenance_text():
 # ==================================================
 
 @app.route("/")
-def home():
-    return "Bot is running."
+def home(): return "Bot is running."
 
 def run_web():
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
 
 # ==================================================
-# ОБРАБОТЧИКИ
+# СТАРТ И РОЛЬ
 # ==================================================
 
 @bot.message_handler(commands=["start"])
@@ -397,19 +417,12 @@ def start(message):
     if message.chat.type != "private": return
     uid = message.from_user.id
     register_user(message.from_user)
-    
     if sleep_mode and uid != OWNER_ID: return
-            
     if maintenance_mode and uid != OWNER_ID and not is_chief(uid) and not is_tech(uid):
-        bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
-        return
-
+        bot.send_message(uid, get_maintenance_text(), parse_mode="HTML"); return
     waiting_for_player_action.pop(uid, None)
     waiting_for_admin_action.pop(uid, None)
-
-    if not has_full_access(uid):
-        player_menu(uid)
-        return
+    if not has_full_access(uid): player_menu(uid); return
     admin_menu(uid)
 
 @bot.message_handler(commands=["myrole"])
@@ -420,16 +433,14 @@ def myrole(message):
     bot.reply_to(message, f"🏷 Ваша роль: <b>{get_role(message.from_user.id)}</b>\n🆔 <code>{message.from_user.id}</code>", parse_mode="HTML")
 
 # ==================================================
-# КОМАНДЫ В ЧАТЕ (МОДЕРАЦИЯ)
+# КОМАНДЫ В ЧАТЕ
 # ==================================================
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "команды")
 def group_word_commands(message):
     if sleep_mode: return
     if maintenance_mode:
-        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
-        return
-    
+        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML"); return
     text = (
         "🤖 <b>ДОСТУПНЫЕ КОМАНДЫ НА ЭТОМ СЕРВЕРЕ</b>\n"
         "🎲 <b>угадай</b> — запустить игру «Угадай число».\n"
@@ -438,7 +449,12 @@ def group_word_commands(message):
         "💰 <b>баланс</b> — узнать свои монеты.\n"
         "📊 <b>my warns</b> — показать ваши активные предупреждения.\n\n"
     )
-    
+    # ЭКОНОМИКА — всегда видна в списке (не зависит от moderation_enabled)
+    text += (
+        "💰 <b>выдать 10</b> — выдать монеты (ответом на сообщение).\n"
+        "💸 <b>отобрать 10</b> — отобрать монеты (ответом на сообщение).\n\n"
+    )
+    # МОДЕРАЦИЯ — только если включена
     if moderation_enabled:
         text += (
             "🛡 <i>Команды администрации (только ответом на сообщение):</i>\n"
@@ -450,515 +466,317 @@ def group_word_commands(message):
             "👢 <b>кик</b> — исключить из чата (без бана).\n"
             "🔓 <b>разбан</b> — разбанить пользователя.\n\n"
         )
-    
     text += "📝 <i>Остальные команды доступны в ЛС бота.</i>"
-    
     markup = types.InlineKeyboardMarkup()
-    markup.add(types.InlineKeyboardButton("Перейти в ЛС бота", url=f"https://t.me/{bot.get_me().username}"))
-    
+    try:
+        markup.add(types.InlineKeyboardButton("Перейти в ЛС бота", url=f"https://t.me/{bot.get_me().username}"))
+    except Exception: pass
     bot.reply_to(message, text, parse_mode="HTML", reply_markup=markup)
 
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("warn"))
+# ==================================================
+# МОДЕРАЦИЯ В ЧАТЕ
+# ==================================================
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and (m.text.lower() == "warn" or m.text.lower().startswith("warn ")))
 def give_warn(message):
-    if sleep_mode: return
-    if maintenance_mode: return
-    
-    text_lower = message.text.lower()
-    if not (text_lower == "warn" or text_lower.startswith("warn ")):
-        return
-        
+    if sleep_mode or maintenance_mode: return
     if not can_give_warns(message.from_user.id):
         if not moderation_enabled:
             bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
         return
-        
     if not message.reply_to_message:
-        bot.reply_to(message, "❌ Чтобы выдать warn, ответьте на сообщение нарушителя и напишите: <code>Warn Причина</code>", parse_mode="HTML")
-        return
-        
+        bot.reply_to(message, "❌ Чтобы выдать warn, ответьте на сообщение нарушителя и напишите: <code>Warn Причина</code>", parse_mode="HTML"); return
     target_user = message.reply_to_message.from_user
     target_id = target_user.id
     target_name = target_user.first_name or "Игрок"
-    
     register_user(target_user)
-    
-    reason = message.text[4:].strip()
-    if not reason:
-        reason = "Без причины"
-        
+    reason = message.text[4:].strip() or "Без причины"
     if target_id == OWNER_ID or is_chief(target_id) or target_id in admins_list:
-        bot.reply_to(message, "⛔ Нельзя выдавать варны администрации!")
-        return
-        
+        bot.reply_to(message, "⛔ Нельзя выдавать варны администрации!"); return
     user_warns = get_user_warns(target_id)
     now = int(time.time())
-    
     if len(user_warns) >= 3:
-        bot.reply_to(message, f"⛔ У пользователя уже 3 варна. Он уже забанен.")
-        return
-
-    user_warns.append({
-        "reason": reason,
-        "date": now,
-        "until": now + (7 * 24 * 60 * 60),
-        "admin_id": message.from_user.id
-    })
-    
+        bot.reply_to(message, "⛔ У пользователя уже 3 варна. Он уже забанен."); return
+    user_warns.append({"reason": reason, "date": now, "until": now + 7*24*60*60, "admin_id": message.from_user.id})
     warns[str(target_id)] = user_warns
-    
     count = len(user_warns)
-    
-    text = (
-        f"⚠️ <b>ВЫДАНО ПРЕДУПРЕЖДЕНИЕ</b>\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"👤 Нарушитель: <b>{html.escape(target_name)}</b>\n"
-        f"📌 Причина: {html.escape(reason)}\n"
-        f"📊 Всего варнов: <b>{count}/3</b>\n"
-        f"⏳ Истекает: через 7 дней\n"
-    )
-    
+    add_log("warn", f"Варн {target_id} ({target_name}): {reason}. Всего {count}/3", message.from_user.id)
+    text = f"⚠️ <b>ВЫДАНО ПРЕДУПРЕЖДЕНИЕ</b>\n━━━━━━━━━━━━━━━━━━━━\n👤 Нарушитель: <b>{html.escape(target_name)}</b>\n📌 Причина: {html.escape(reason)}\n📊 Всего варнов: <b>{count}/3</b>\n⏳ Истекает: через 7 дней\n"
     if count >= 3:
-        apply_restriction(target_id, "all", 30 * 24 * 60 * 60, "3 предупреждения", message.from_user.id)
-        
+        apply_restriction(target_id, "all", 30*24*60*60, "3 предупреждения", message.from_user.id)
         try:
-            bot.kick_chat_member(message.chat.id, target_id, until_date=int(time.time()) + 30 * 24 * 60 * 60)
-            text += (
-                f"\n🚫 <b>ПОЛЬЗОВАТЕЛЬ ЗАБАНЕН НА 1 МЕСЯЦ (30 дней)!</b>\n"
-                f"<i>Достигнут лимит в 3 варна. Он был исключен из чата.</i>"
-            )
+            bot.kick_chat_member(message.chat.id, target_id, until_date=int(time.time()) + 30*24*60*60)
+            text += "\n🚫 <b>ПОЛЬЗОВАТЕЛЬ ЗАБАНЕН НА 1 МЕСЯЦ (30 дней)!</b>\n<i>Достигнут лимит в 3 варна. Он был исключен из чата.</i>"
         except Exception as e:
-            text += (
-                f"\n🚫 <b>ПОЛЬЗОВАТЕЛЬ ЗАБАНЕН НА 1 МЕСЯЦ (30 дней)!</b>\n"
-                f"<i>Достигнут лимит в 3 варна.</i>\n"
-                f"⚠️ <i>Не удалось кикнуть (нет прав админа?): {e}</i>"
-            )
-        
+            text += f"\n🚫 <b>ПОЛЬЗОВАТЕЛЬ ЗАБАНЕН НА 1 МЕСЯЦ (30 дней)!</b>\n<i>Достигнут лимит в 3 варна.</i>\n⚠️ <i>Не удалось кикнуть (нет прав админа?): {e}</i>"
     bot.reply_to(message, text, parse_mode="HTML")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "unwarn")
 def remove_warn(message):
-    if sleep_mode: return
-    if maintenance_mode: return
+    if sleep_mode or maintenance_mode: return
     if not can_give_warns(message.from_user.id):
         if not moderation_enabled:
-            bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
+            bot.reply_to(message, "⚠️ Команды модерации временно отключены владельцем.")
         return
-        
     if not message.reply_to_message:
-        bot.reply_to(message, "❌ Чтобы снять варны, ответьте на сообщение нарушителя и напишите: <code>unwarn</code>", parse_mode="HTML")
-        return
-        
+        bot.reply_to(message, "❌ Ответьте на сообщение и напишите: <code>unwarn</code>", parse_mode="HTML"); return
     target_user = message.reply_to_message.from_user
     target_id = target_user.id
     target_name = target_user.first_name or "Игрок"
-    
     if str(target_id) in warns:
         warns.pop(str(target_id))
+        add_log("warn", f"Сняты варны с {target_id} ({target_name})", message.from_user.id)
         bot.reply_to(message, f"✅ Все варны с пользователя <b>{html.escape(target_name)}</b> сняты.", parse_mode="HTML")
-        try:
-            bot.send_message(target_id, "📢 С вас были сняты все предупреждения администрацией.")
-        except:
-            pass
+        try: bot.send_message(target_id, "📢 С вас были сняты все предупреждения администрацией.")
+        except: pass
     else:
         bot.reply_to(message, "ℹ️ У этого пользователя нет активных варнов.")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and (m.text.lower() == "my warns" or m.text.lower() == "warns"))
 def check_my_warns(message):
-    if sleep_mode: return
-    if maintenance_mode: return
-    
+    if sleep_mode or maintenance_mode: return
     target_user = message.from_user
     target_id = target_user.id
     register_user(target_user)
-
     user_warns = get_user_warns(target_id)
-    
     if not user_warns:
-        bot.reply_to(message, f"✅ У вас нет активных предупреждений.", parse_mode="HTML")
-        return
-        
-    text = f"📊 <b>ВАШИ ПРЕДУПРЕЖДЕНИЯ:</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-    
+        bot.reply_to(message, "✅ У вас нет активных предупреждений.", parse_mode="HTML"); return
+    text = "📊 <b>ВАШИ ПРЕДУПРЕЖДЕНИЯ:</b>\n━━━━━━━━━━━━━━━━━━━━\n"
     for i, warn in enumerate(user_warns, 1):
-        text += (
-            f"{i}. 📌 {html.escape(warn['reason'])}\n"
-            f"   ⏳ Сгорит: {format_time(warn['until'])} МСК\n"
-        )
-        
+        text += f"{i}. 📌 {html.escape(warn['reason'])}\n   ⏳ Сгорит: {format_time(warn['until'])} МСК\n"
     text += f"\n🔴 Всего: <b>{len(user_warns)}/3</b>"
-    if len(user_warns) >= 3:
-        text += " (Забанен на месяц)"
-        
+    if len(user_warns) >= 3: text += " (Забанен на месяц)"
     bot.reply_to(message, text, parse_mode="HTML")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("warns "))
 def check_warns_other(message):
-    if sleep_mode: return
-    if maintenance_mode: return
-    
+    if sleep_mode or maintenance_mode: return
     args = message.text.split(maxsplit=1)
     if len(args) < 2:
-        bot.reply_to(message, "❌ Используйте: <code>Warns @username</code> или <code>Warns ID</code>", parse_mode="HTML")
-        return
-        
-    target_input = args[1].strip()
-    target_id = find_user(target_input)
-    
+        bot.reply_to(message, "❌ Используйте: <code>Warns @username</code> или <code>Warns ID</code>", parse_mode="HTML"); return
+    target_id = find_user(args[1].strip())
     if target_id is None:
-        bot.reply_to(message, "❌ Пользователь не найден. Возможно он не писал в чат или боту.")
-        return
-        
+        bot.reply_to(message, "❌ Пользователь не найден."); return
     target_name = get_name(target_id)
     user_warns = get_user_warns(target_id)
-    
     if not user_warns:
-        bot.reply_to(message, f"✅ У пользователя {html.escape(target_name)} нет активных предупреждений.", parse_mode="HTML")
-        return
-        
+        bot.reply_to(message, f"✅ У пользователя {html.escape(target_name)} нет активных предупреждений.", parse_mode="HTML"); return
     text = f"📊 <b>ПРЕДУПРЕЖДЕНИЯ: {html.escape(target_name)}</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-    
     for i, warn in enumerate(user_warns, 1):
-        text += (
-            f"{i}. 📌 {html.escape(warn['reason'])}\n"
-            f"   ⏳ Сгорит: {format_time(warn['until'])} МСК\n"
-        )
-        
+        text += f"{i}. 📌 {html.escape(warn['reason'])}\n   ⏳ Сгорит: {format_time(warn['until'])} МСК\n"
     text += f"\n🔴 Всего: <b>{len(user_warns)}/3</b>"
-    if len(user_warns) >= 3:
-        text += " (Забанен на месяц)"
-        
+    if len(user_warns) >= 3: text += " (Забанен на месяц)"
     bot.reply_to(message, text, parse_mode="HTML")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("mute "))
 def give_mute(message):
-    if sleep_mode: return
-    if maintenance_mode: return
+    if sleep_mode or maintenance_mode: return
     if not can_give_warns(message.from_user.id):
         if not moderation_enabled:
-            bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
+            bot.reply_to(message, "⚠️ Команды модерации временно отключены владельцем.")
         return
-        
     if not message.reply_to_message:
-        bot.reply_to(message, "❌ Чтобы выдать mute, ответьте на сообщение нарушителя и напишите: <code>Mute 1 минута Причина</code>", parse_mode="HTML")
-        return
-        
+        bot.reply_to(message, "❌ Ответьте на сообщение: <code>Mute 1 минута Причина</code>", parse_mode="HTML"); return
     target_user = message.reply_to_message.from_user
     target_id = target_user.id
     target_name = target_user.first_name or "Игрок"
-    
     register_user(target_user)
-    
     text_parts = message.text.split(maxsplit=3)
     if len(text_parts) < 3:
-        bot.reply_to(message, "❌ Используйте: ответ + <code>Mute 1 минута Причина</code>", parse_mode="HTML")
-        return
-        
+        bot.reply_to(message, "❌ Используйте: ответ + <code>Mute 1 минута Причина</code>", parse_mode="HTML"); return
     try:
         amount = int(text_parts[1])
         unit = text_parts[2].lower()
         reason = text_parts[3] if len(text_parts) > 3 else "Без причины"
     except ValueError:
-        bot.reply_to(message, "❌ Неверный формат. Пример: <code>Mute 1 час Спам</code>", parse_mode="HTML")
-        return
-
-    if "мин" in unit or "м" == unit:
-        duration = amount * 60
-    elif "час" in unit or "ч" in unit:
-        duration = amount * 3600
-    elif "дн" in unit or "д" in unit:
-        duration = amount * 86400
+        bot.reply_to(message, "❌ Неверный формат. Пример: <code>Mute 1 час Спам</code>", parse_mode="HTML"); return
+    if "мин" in unit or unit == "м": duration = amount * 60
+    elif "час" in unit or "ч" in unit: duration = amount * 3600
+    elif "дн" in unit or "д" in unit: duration = amount * 86400
     else:
-        bot.reply_to(message, "❌ Неизвестная единица времени. Используйте: минута, час, день.", parse_mode="HTML")
-        return
-    
+        bot.reply_to(message, "❌ Неизвестная единица. Используйте: минута, час, день.", parse_mode="HTML"); return
     if target_id == OWNER_ID or is_chief(target_id) or target_id in admins_list:
-        bot.reply_to(message, "⛔ Нельзя выдавать мут администрации!")
-        return
-        
+        bot.reply_to(message, "⛔ Нельзя выдавать мут администрации!"); return
     until = apply_restriction(target_id, "all", duration, reason, message.from_user.id)
-    
+    add_log("mute", f"Мут {target_id} ({target_name}) до {format_time(until)}: {reason}", message.from_user.id)
     try:
-        bot.restrict_chat_member(
-            message.chat.id, 
-            target_id, 
-            can_send_messages=False,
-            until_date=int(time.time()) + duration
-        )
-        text = f"🔇 <b>ВЫДАН МУТ</b>\n"
-    except Exception as e:
-        text = f"🔇 <b>МУТ ВЫДАН В БОТЕ (нет прав в чате)</b>\n"
-    
-    bot.reply_to(
-        message,
-        f"{text}"
-        f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"👤 Нарушитель: <b>{html.escape(target_name)}</b>\n"
-        f"📌 Причина: {html.escape(reason)}\n"
-        f"⏳ До: {format_time(until)} МСК",
-        parse_mode="HTML"
-    )
-    try:
-        bot.send_message(target_id, f"🔇 <b>ВАМ ВЫДАН МУТ</b>\n📌 Причина: {html.escape(reason)}\n⏳ До: {format_time(until)} МСК", parse_mode="HTML")
-    except:
-        pass
+        bot.restrict_chat_member(message.chat.id, target_id, can_send_messages=False, until_date=int(time.time()) + duration)
+        text = "🔇 <b>ВЫДАН МУТ</b>\n"
+    except Exception:
+        text = "🔇 <b>МУТ ВЫДАН В БОТЕ (нет прав в чате)</b>\n"
+    bot.reply_to(message, f"{text}━━━━━━━━━━━━━━━━━━━━\n👤 Нарушитель: <b>{html.escape(target_name)}</b>\n📌 Причина: {html.escape(reason)}\n⏳ До: {format_time(until)} МСК", parse_mode="HTML")
+    try: bot.send_message(target_id, f"🔇 <b>ВАМ ВЫДАН МУТ</b>\n📌 Причина: {html.escape(reason)}\n⏳ До: {format_time(until)} МСК", parse_mode="HTML")
+    except: pass
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "unmute")
 def remove_mute(message):
-    if sleep_mode: return
-    if maintenance_mode: return
+    if sleep_mode or maintenance_mode: return
     if not can_give_warns(message.from_user.id):
         if not moderation_enabled:
-            bot.reply_to(message, "⚠️ Команды модерации (варны/муты) временно отключены владельцем.")
+            bot.reply_to(message, "⚠️ Команды модерации временно отключены владельцем.")
         return
-        
     if not message.reply_to_message:
-        bot.reply_to(message, "❌ Чтобы снять мут, ответьте на сообщение нарушителя и напишите: <code>unmute</code>", parse_mode="HTML")
-        return
-        
+        bot.reply_to(message, "❌ Ответьте на сообщение: <code>unmute</code>", parse_mode="HTML"); return
     target_user = message.reply_to_message.from_user
     target_id = target_user.id
     target_name = target_user.first_name or "Игрок"
-    
     if remove_restrictions(target_id):
         try:
-            bot.restrict_chat_member(
-                message.chat.id, 
-                target_id, 
-                can_send_messages=True,
-                can_send_media_messages=True,
-                can_send_other_messages=True,
-                can_add_web_page_previews=True
-            )
-        except:
-            pass
-            
+            bot.restrict_chat_member(message.chat.id, target_id, can_send_messages=True, can_send_media_messages=True, can_send_other_messages=True, can_add_web_page_previews=True)
+        except: pass
+        add_log("unmute", f"Снят мут с {target_id} ({target_name})", message.from_user.id)
         bot.reply_to(message, f"✅ Мут с пользователя <b>{html.escape(target_name)}</b> снят.", parse_mode="HTML")
-        try:
-            bot.send_message(target_id, "📢 С вас были сняты все ограничения администрацией.")
-        except:
-            pass
+        try: bot.send_message(target_id, "📢 С вас были сняты все ограничения администрацией.")
+        except: pass
     else:
         bot.reply_to(message, "ℹ️ У этого пользователя нет активных мутов.")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "кик")
 def kick_user(message):
-    if sleep_mode: return
-    if maintenance_mode: return
-    if not can_give_warns(message.from_user.id):
-        return
-        
+    if sleep_mode or maintenance_mode: return
+    if not can_give_warns(message.from_user.id): return
     if not message.reply_to_message:
-        bot.reply_to(message, "❌ Чтобы кикнуть, ответьте на сообщение нарушителя и напишите: <code>кик</code>", parse_mode="HTML")
-        return
-        
+        bot.reply_to(message, "❌ Ответьте на сообщение: <code>кик</code>", parse_mode="HTML"); return
     target_user = message.reply_to_message.from_user
     target_id = target_user.id
     target_name = target_user.first_name or "Игрок"
-    
     if target_id == OWNER_ID or is_chief(target_id) or target_id in admins_list:
-        bot.reply_to(message, "⛔ Нельзя кикать администрацию!")
-        return
-        
+        bot.reply_to(message, "⛔ Нельзя кикать администрацию!"); return
     try:
         bot.kick_chat_member(message.chat.id, target_id)
-        bot.reply_to(
-            message, 
-            f"👢 Пользователь <b>{html.escape(target_name)}</b> был исключен из чата.", 
-            parse_mode="HTML"
-        )
+        add_log("kick", f"Кик {target_id} ({target_name})", message.from_user.id)
+        bot.reply_to(message, f"👢 Пользователь <b>{html.escape(target_name)}</b> был исключен из чата.", parse_mode="HTML")
     except Exception as e:
         bot.reply_to(message, f"⚠️ Не удалось кикнуть (нет прав админа?): {e}")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "разбан")
 def unban_user(message):
-    if sleep_mode: return
-    if maintenance_mode: return
-    if not can_give_warns(message.from_user.id):
-        return
-        
+    if sleep_mode or maintenance_mode: return
+    if not can_give_warns(message.from_user.id): return
     if not message.reply_to_message:
-        bot.reply_to(message, "❌ Чтобы разбанить, ответьте на сообщение нарушителя и напишите: <code>разбан</code>", parse_mode="HTML")
-        return
-        
+        bot.reply_to(message, "❌ Ответьте на сообщение: <code>разбан</code>", parse_mode="HTML"); return
     target_user = message.reply_to_message.from_user
     target_id = target_user.id
     target_name = target_user.first_name or "Игрок"
-    
-    if str(target_id) in warns:
-        warns.pop(str(target_id))
-        
+    if str(target_id) in warns: warns.pop(str(target_id))
     remove_restrictions(target_id)
-    
-    try:
-        bot.unban_chat_member(message.chat.id, target_id)
+    try: bot.unban_chat_member(message.chat.id, target_id)
     except Exception as e:
-        bot.reply_to(message, f"⚠️ Ошибка разбана в Telegram: {e}")
-        return
-        
-    bot.reply_to(
-        message, 
-        f"✅ Пользователь <b>{html.escape(target_name)}</b> разбанен и его варны сняты.", 
-        parse_mode="HTML"
-    )
+        bot.reply_to(message, f"⚠️ Ошибка разбана в Telegram: {e}"); return
+    add_log("unban", f"Разбан {target_id} ({target_name})", message.from_user.id)
+    bot.reply_to(message, f"✅ Пользователь <b>{html.escape(target_name)}</b> разбанен и его варны сняты.", parse_mode="HTML")
 
 # ==================================================
-# ЭКОНОМИКА В ЧАТЕ
+# ЭКОНОМИКА (только владелец + главный)
 # ==================================================
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("выдать"))
 def cmd_economy_add(message):
-    # Эти команды работают ТОЛЬКО для Владельца и Главного создателя
     if not can_manage_economy(message.from_user.id): return
     if not message.reply_to_message:
-        return
+        bot.reply_to(message, "❌ Ответьте на сообщение: <code>выдать 10</code>", parse_mode="HTML"); return
     try:
         amount = int(message.text.split()[1])
         target_id = message.reply_to_message.from_user.id
         register_user(message.reply_to_message.from_user)
         add_coins(target_id, amount)
+        add_log("economy", f"Выдано {amount} монет {target_id} ({get_display_name(target_id)})", message.from_user.id)
         bot.reply_to(message, f"✅ Пользователю {html.escape(get_display_name(target_id))} выдано {amount} 🪙")
-    except: pass
+    except (ValueError, IndexError):
+        bot.reply_to(message, "❌ Формат: <code>выдать 10</code> (ответом на сообщение)", parse_mode="HTML")
+    except Exception as e:
+        print("Ошибка выдачи монет:", e)
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("отобрать"))
 def cmd_economy_remove(message):
-    # Эти команды работают ТОЛЬКО для Владельца и Главного создателя
     if not can_manage_economy(message.from_user.id): return
     if not message.reply_to_message:
-        return
+        bot.reply_to(message, "❌ Ответьте на сообщение: <code>отобрать 10</code>", parse_mode="HTML"); return
     try:
         amount = int(message.text.split()[1])
         target_id = message.reply_to_message.from_user.id
         add_coins(target_id, -amount)
+        add_log("economy", f"Отобрано {amount} монет у {target_id} ({get_display_name(target_id)})", message.from_user.id)
         bot.reply_to(message, f"✅ У пользователя {html.escape(get_display_name(target_id))} отобрано {amount} 🪙")
-    except: pass
+    except (ValueError, IndexError):
+        bot.reply_to(message, "❌ Формат: <code>отобрать 10</code> (ответом на сообщение)", parse_mode="HTML")
+    except Exception as e:
+        print("Ошибка отбора монет:", e)
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["баланс", "монеты"])
 def cmd_balance(message):
     if sleep_mode or maintenance_mode: return
     uid = message.from_user.id
     register_user(message.from_user)
-    
     coins = get_user_coins(uid)
-    bot.reply_to(
-        message,
-        f"💰 <b>ВАШ БАЛАНС</b>\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"👤 {html.escape(message.from_user.first_name)}\n"
-        f"🪙 Монет: <b>{coins}</b>",
-        parse_mode="HTML"
-    )
+    bot.reply_to(message, f"💰 <b>ВАШ БАЛАНС</b>\n━━━━━━━━━━━━━━━━━━━━\n👤 {html.escape(message.from_user.first_name)}\n🪙 Монет: <b>{coins}</b>", parse_mode="HTML")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "магазин")
 def cmd_shop(message):
     if sleep_mode or maintenance_mode: return
-    bot.reply_to(
-        message,
-        f"🛒 <b>МАГАЗИН БАФОВ</b>\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"😔 Пока что тут пусто... Скоро здесь появятся крутые бусты и роли!\n\n"
-        f"<i>Следите за обновлениями.</i>",
-        parse_mode="HTML"
-    )
+    bot.reply_to(message, "🛒 <b>МАГАЗИН БАФОВ</b>\n━━━━━━━━━━━━━━━━━━━━\n😔 Пока что тут пусто... Скоро здесь появятся крутые бусты и роли!\n\n<i>Следите за обновлениями.</i>", parse_mode="HTML")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "лидеры")
 def cmd_leaders(message):
     if sleep_mode or maintenance_mode: return
-    
     if not economy:
-        bot.reply_to(message, "🏆 Пока что никто не заработал монет. Сыграйте в «Угадай число»!")
-        return
-        
+        bot.reply_to(message, "🏆 Пока что никто не заработал монет. Сыграйте в «Угадай число»!"); return
     sorted_econ = sorted(economy.items(), key=lambda x: x[1], reverse=True)
-    
     text = "🏆 <b>ТОП ИГРОКОВ ПО МОНЕТАМ</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-    
     for i, (uid_str, coins) in enumerate(sorted_econ[:10], 1):
-        uid = int(uid_str)
-        name = get_display_name(uid)
-        text += f"{i}. {html.escape(name)} — <b>{coins} 🪙</b>\n"
-        
+        text += f"{i}. {html.escape(get_display_name(int(uid_str)))} — <b>{coins} 🪙</b>\n"
     bot.reply_to(message, text, parse_mode="HTML")
 
 # ==================================================
-# ОБРАБОТКА ОБРАЩЕНИЙ ИГРОКОВ
+# ОБРАЩЕНИЯ ИГРОКОВ (ЛС)
 # ==================================================
 
 @bot.message_handler(chat_types=["private"], content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation", "video_note", "contact", "location"])
 def player_messages(message):
     if sleep_mode: return
     if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id) and not is_tech(message.from_user.id):
-        bot.send_message(message.from_user.id, get_maintenance_text(), parse_mode="HTML")
-        return
-        
+        bot.send_message(message.from_user.id, get_maintenance_text(), parse_mode="HTML"); return
     uid = message.from_user.id
     text = (message.text or "").strip()
-
     if text.lower() == "отмена":
         waiting_for_admin_action.pop(uid, None)
         waiting_for_player_action.pop(uid, None)
         pending_restrictions.pop(uid, None)
         bot.send_message(uid, "❌ Действие отменено.")
-        if has_full_access(uid):
-            admin_menu(uid)
-        else:
-            player_menu(uid)
+        if has_full_access(uid): admin_menu(uid)
+        else: player_menu(uid)
         return
-
-    if text.lower() == "/start": 
-        return
-
-    if has_full_access(uid) and uid not in waiting_for_player_action:
-        return
-
+    if text.lower() == "/start": return
+    if has_full_access(uid) and uid not in waiting_for_player_action: return
     register_user(message.from_user)
-
     category = waiting_for_player_action.get(uid)
     if not category:
-        if has_full_access(uid):
-            bot.send_message(uid, "Сначала выберите действие в меню.")
-        else:
-            bot.send_message(uid, "Сначала выберите действие в меню.", reply_markup=player_keyboard())
+        if has_full_access(uid): bot.send_message(uid, "Сначала выберите действие в меню.")
+        else: bot.send_message(uid, "Сначала выберите действие в меню.", reply_markup=player_keyboard())
         return
-
     category_map = {"ЖАЛОБА": "complaint", "ВОПРОС": "question", "ИДЕЯ": "idea"}
     restriction_type = category_map.get(category)
     if not restriction_type:
-        waiting_for_player_action.pop(uid, None)
-        return
-
+        waiting_for_player_action.pop(uid, None); return
     restriction = get_active_restriction(uid, restriction_type)
     if restriction:
         bot.send_message(uid, f"🔇 <b>ОТПРАВКА ОГРАНИЧЕНА</b>\n📌 Причина: {html.escape(str(restriction.get('reason', 'Не указана')))}\n⏳ До: {format_time(restriction['until'])} МСК", parse_mode="HTML", reply_markup=player_keyboard())
-        waiting_for_player_action.pop(uid, None)
-        return
-
+        waiting_for_player_action.pop(uid, None); return
     if not has_full_access(uid):
         now = time.time()
         remaining = int(PLAYER_COOLDOWN - (now - last_player_submission.get(uid, 0)))
         if remaining > 0:
-            bot.send_message(uid, f"⏳ Не отправляйте обращения слишком часто.\nПопробуйте через {remaining} сек.")
-            return
+            bot.send_message(uid, f"⏳ Не отправляйте обращения слишком часто.\nПопробуйте через {remaining} сек."); return
         last_player_submission[uid] = now
-
     content = message.text or message.caption or f"[Вложение: {message.content_type}]"
     if not content.strip() and message.content_type == "text":
-        bot.send_message(uid, "⚠️ Сообщение не может быть пустым.")
-        return
-
+        bot.send_message(uid, "⚠️ Сообщение не может быть пустым."); return
     icons = {"ЖАЛОБА": "📝", "ВОПРОС": "❓", "ИДЕЯ": "💡"}
     icon = icons[category]
-    
     sender = html.escape(message.from_user.first_name or "Игрок")
     username = html.escape(get_username(uid))
-
-    footer = (
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        f"👤 Отправитель: <b>{sender}</b>\n"
-        f"🔗 Username: {username}\n"
-        f"🆔 ID: <code>{uid}</code>\n"
-        f"🕒 Время МСК: <b>{message_time(message)}</b>"
-    )
-
+    footer = f"━━━━━━━━━━━━━━━━━━━━\n👤 Отправитель: <b>{sender}</b>\n🔗 Username: {username}\n🆔 ID: <code>{uid}</code>\n🕒 Время МСК: <b>{message_time(message)}</b>"
+    add_message_log(f"{category} от {uid}: {content[:200]}")
     try:
         if message.content_type == "text":
             bot.send_message(ADMIN_CHAT_ID, f"{icon} <b>НОВОЕ ОБРАЩЕНИЕ: {category}</b>\n{html.escape(message.text)}\n\n{footer}", parse_mode="HTML", message_thread_id=COMPLAINTS_TOPIC_ID)
@@ -967,17 +785,14 @@ def player_messages(message):
             bot.send_message(ADMIN_CHAT_ID, f"{icon} <b>НОВОЕ ОБРАЩЕНИЕ: {category}</b>\n{footer}", parse_mode="HTML", message_thread_id=COMPLAINTS_TOPIC_ID)
     except Exception as error:
         print("Ошибка отправки обращения:", error)
-        bot.send_message(uid, "⚠️ Не удалось передать обращение. Попробуйте позже.")
-        return
-
+        bot.send_message(uid, "⚠️ Не удалось передать обращение. Попробуйте позже."); return
     waiting_for_player_action.pop(uid, None)
     bot.send_message(uid, f"✅ <b>ОБРАЩЕНИЕ ПЕРЕДАНО</b>\n📌 Тип: {category}\n📨 Администрация получила ваше сообщение.", parse_mode="HTML", reply_markup=player_keyboard() if not has_full_access(uid) else admin_keyboard())
 
 @bot.message_handler(func=lambda m: m.chat.id == ADMIN_CHAT_ID, content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation"])
 def admin_group_reply(message):
     if sleep_mode: return
-    if not message.reply_to_message or not message.from_user or not has_full_access(message.from_user.id):
-        return
+    if not message.reply_to_message or not message.from_user or not has_full_access(message.from_user.id): return
     original = message.reply_to_message.text or message.reply_to_message.caption or ""
     match = re.search(r"ID:\s*(?:<code>)?(\d+)", original)
     if not match: return
@@ -997,45 +812,24 @@ def admin_group_reply(message):
 def start_guess_game(message):
     if sleep_mode: return
     if maintenance_mode:
-        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
-        return
+        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML"); return
     if not games_enabled:
-        bot.reply_to(message, "🎮 Игры временно отключены администрацией.")
-        return
-        
+        bot.reply_to(message, "🎮 Игры временно отключены администрацией."); return
     chat_id = message.chat.id
     register_user(message.from_user)
-    
     if chat_id in active_games:
-        bot.reply_to(message, "⚠️ Игра уже идет! Попробуйте угадать текущее число.")
-        return
-        
-    secret_number = random.randint(1, 100)
-    active_games[chat_id] = secret_number
-    
-    bot.reply_to(
-        message,
-        "🎲 <b>ИГРА «УГАДАЙ ЧИСЛО»</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "Я загадал число от <b>1 до 100</b>.\n"
-        "Пишите свои варианты в чат!\n\n"
-        "<i>За победу вы получите 1 монету!</i>",
-        parse_mode="HTML"
-    )
+        bot.reply_to(message, "⚠️ Игра уже идет! Попробуйте угадать текущее число."); return
+    active_games[chat_id] = random.randint(1, 100)
+    bot.reply_to(message, "🎲 <b>ИГРА «УГАДАЙ ЧИСЛО»</b>\n━━━━━━━━━━━━━━━━━━━━\nЯ загадал число от <b>1 до 100</b>.\nПишите свои варианты в чат!\n\n<i>За победу вы получите 1 монету!</i>", parse_mode="HTML")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.chat.id in active_games and m.text and m.text.isdigit())
 def check_guess(message):
-    if sleep_mode: return
-    if maintenance_mode: return
-        
+    if sleep_mode or maintenance_mode: return
     chat_id = message.chat.id
     guess = int(message.text)
     secret_number = active_games[chat_id]
     register_user(message.from_user)
-    
-    if guess < 1 or guess > 100:
-        return
-        
+    if guess < 1 or guess > 100: return
     if guess < secret_number:
         bot.reply_to(message, f"📉 Число <b>больше</b>, чем {guess}.", parse_mode="HTML")
     elif guess > secret_number:
@@ -1044,21 +838,78 @@ def check_guess(message):
         del active_games[chat_id]
         winner_uid = message.from_user.id
         winner_name = html.escape(message.from_user.first_name or "Игрок")
-        
         add_coins(winner_uid, 1)
-        
-        bot.reply_to(
-            message,
-            f"🎉 <b>ПОБЕДА!</b> 🎉\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"👤 {winner_name} угадал(а) число <b>{secret_number}</b>!\n"
-            f"🪙 Получено монет: <b>+1</b>\n"
-            f"🏆 Поздравляем!",
-            parse_mode="HTML"
-        )
+        bot.reply_to(message, f"🎉 <b>ПОБЕДА!</b> 🎉\n━━━━━━━━━━━━━━━━━━━━\n👤 {winner_name} угадал(а) число <b>{secret_number}</b>!\n🪙 Получено монет: <b>+1</b>\n🏆 Поздравляем!", parse_mode="HTML")
 
 # ==================================================
-# КНОПКИ (CALLBACKS)
+# ОБРАБОТКА ОТВЕТОВ АДМИНА (waiting_for_admin_action)
+# ==================================================
+
+@bot.message_handler(chat_types=["private"], content_types=["text"])
+def admin_action_text(message):
+    uid = message.from_user.id
+    action = waiting_for_admin_action.get(uid)
+    if not action: return
+    if not has_full_access(uid): return
+    text = (message.text or "").strip()
+    if text.lower() == "отмена":
+        waiting_for_admin_action.pop(uid, None)
+        admin_menu(uid); return
+    if action == "edit_rules":
+        save_player_rules(text)
+        waiting_for_admin_action.pop(uid, None)
+        add_log("rules", "Обновлены правила игроков", uid)
+        bot.send_message(uid, "✅ Правила обновлены.")
+        admin_menu(uid); return
+    roles_map = {
+        "role_add": (admins_list, "Админ", True), "role_del": (admins_list, "Админ", False),
+        "tech_add": (techs_list, "Техотдел", True), "tech_del": (techs_list, "Техотдел", False),
+        "chief_add": (chiefs_list, "Главный", True), "chief_del": (chiefs_list, "Главный", False),
+    }
+    if action in roles_map:
+        target = find_user(text)
+        if not target:
+            bot.send_message(uid, "❌ Пользователь не найден."); return
+        lst, name, is_add = roles_map[action]
+        if is_add:
+            lst.add(target); add_log("role", f"Выдана роль {name}: {target}", uid)
+            bot.send_message(uid, f"✅ {name} выдан {target}.")
+        else:
+            lst.discard(target); add_log("role", f"Снята роль {name}: {target}", uid)
+            bot.send_message(uid, f"✅ {name} снят с {target}.")
+        waiting_for_admin_action.pop(uid, None)
+        admin_menu(uid); return
+    if action == "restriction_add":
+        parts = text.split(maxsplit=3)
+        if len(parts) < 4:
+            bot.send_message(uid, "❌ Формат: ID scope minutes reason"); return
+        try:
+            target = int(parts[0]); scope = parts[1]; minutes = int(parts[2]); reason = parts[3]
+        except ValueError:
+            bot.send_message(uid, "❌ Ошибка в числах."); return
+        until = apply_restriction(target, scope, minutes * 60, reason, uid)
+        add_log("restriction", f"Выдан запрет {scope} для {target} до {format_time(until)}", uid)
+        bot.send_message(uid, f"✅ Запрет выдан до {format_time(until)} МСК.")
+        waiting_for_admin_action.pop(uid, None)
+        admin_menu(uid); return
+    if action == "restriction_remove":
+        try: target = int(text)
+        except ValueError:
+            bot.send_message(uid, "❌ Введите ID цифрами."); return
+        remove_restrictions(target)
+        add_log("restriction", f"Сняты запреты с {target}", uid)
+        bot.send_message(uid, "✅ Снято.")
+        waiting_for_admin_action.pop(uid, None)
+        admin_menu(uid); return
+    if action == "search":
+        try: target = int(text)
+        except ValueError:
+            bot.send_message(uid, "❌ Введите ID цифрами."); return
+        waiting_for_admin_action.pop(uid, None)
+        show_logs(uid, search_id=target); return
+
+# ==================================================
+# CALLBACKS
 # ==================================================
 
 @bot.callback_query_handler(func=lambda call: True)
@@ -1067,101 +918,110 @@ def callbacks(call):
     uid = call.from_user.id
     data = call.data
     register_user(call.from_user)
-    
     if sleep_mode and uid != OWNER_ID: return
-
-    # Кнопки игроков
-    player_buttons = {
-        "player_complaint": "ЖАЛОБА",
-        "player_question": "ВОПРОС",
-        "player_idea": "ИДЕЯ"
-    }
-
+    player_buttons = {"player_complaint": "ЖАЛОБА", "player_question": "ВОПРОС", "player_idea": "ИДЕЯ"}
     if data in player_buttons or data in ("player_staff", "player_rules"):
         if maintenance_mode and uid != OWNER_ID and not is_chief(uid) and not is_tech(uid):
             bot.answer_callback_query(call.id)
-            bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
-            return
+            bot.send_message(uid, get_maintenance_text(), parse_mode="HTML"); return
         if has_full_access(uid) and data != "player_staff":
-            bot.answer_callback_query(call.id, "Это меню для игроков.", show_alert=True)
-            return
+            bot.answer_callback_query(call.id, "Это меню для игроков.", show_alert=True); return
         bot.answer_callback_query(call.id)
         if data == "player_staff": show_staff(uid); return
         if data == "player_rules":
-            bot.send_message(uid, get_player_rules(), parse_mode="HTML", reply_markup=player_keyboard())
-            return
+            bot.send_message(uid, get_player_rules(), parse_mode="HTML", reply_markup=player_keyboard()); return
         waiting_for_player_action[uid] = player_buttons[data]
-        bot.send_message(uid, "Отправьте ваш текст.", reply_markup=types.ForceReply())
-        return
-
+        bot.send_message(uid, "Отправьте ваш текст.", reply_markup=types.ForceReply()); return
     if not has_full_access(uid):
-        bot.answer_callback_query(call.id, "⛔ Нет доступа.", show_alert=True)
-        return
-
+        bot.answer_callback_query(call.id, "⛔ Нет доступа.", show_alert=True); return
     if maintenance_mode and uid != OWNER_ID and not is_chief(uid) and not is_tech(uid) and data != "maintenance_toggle":
         bot.answer_callback_query(call.id)
-        bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
-        return
-
+        bot.send_message(uid, get_maintenance_text(), parse_mode="HTML"); return
     bot.answer_callback_query(call.id)
-
     if data == "admin_home": admin_menu(uid); return
-    
     # Настройки
     if data == "section_settings":
         if not can_manage_maintenance(uid): return
-        bot.send_message(uid, "<b>🛠 НАСТРОЙКИ</b>", parse_mode="HTML", reply_markup=settings_keyboard())
-        return
+        bot.send_message(uid, "<b>🛠 НАСТРОЙКИ</b>", parse_mode="HTML", reply_markup=settings_keyboard()); return
     if data == "maintenance_toggle":
         if not can_manage_maintenance(uid): return
         maintenance_mode = not maintenance_mode
-        bot.send_message(uid, f"🛠 Тех. работы: {'ВКЛ' if maintenance_mode else 'ВЫКЛ'}", reply_markup=settings_keyboard())
-        return
+        bot.send_message(uid, f"🛠 Тех. работы: {'ВКЛ' if maintenance_mode else 'ВЫКЛ'}", reply_markup=settings_keyboard()); return
     if data == "sleep_toggle":
         if not can_manage_maintenance(uid): return
         sleep_mode = not sleep_mode
-        bot.send_message(uid, f"💤 Сон: {'ВКЛ' if sleep_mode else 'ВЫКЛ'}", reply_markup=settings_keyboard())
-        return
+        bot.send_message(uid, f"💤 Сон: {'ВКЛ' if sleep_mode else 'ВЫКЛ'}", reply_markup=settings_keyboard()); return
     if data == "moderation_toggle":
         if not can_manage_maintenance(uid): return
         moderation_enabled = not moderation_enabled
-        bot.send_message(uid, f"⚖️ Модерация: {'ВКЛ' if moderation_enabled else 'ВЫКЛ'}", reply_markup=settings_keyboard())
-        return
-
+        bot.send_message(uid, f"⚖️ Модерация: {'ВКЛ' if moderation_enabled else 'ВЫКЛ'}", reply_markup=settings_keyboard()); return
     # Игры
     if data == "games_toggle":
         if not can_manage_maintenance(uid): return
-        bot.send_message(uid, "<b>🎮 УПРАВЛЕНИЕ ИГРАМИ</b>", reply_markup=games_keyboard())
-        return
+        bot.send_message(uid, "<b>🎮 УПРАВЛЕНИЕ ИГРАМИ</b>", reply_markup=games_keyboard()); return
     if data == "games_enable_toggle":
         if not can_manage_maintenance(uid): return
         games_enabled = not games_enabled
-        bot.send_message(uid, f"🎲 Угадай число: {'ВКЛ' if games_enabled else 'ВЫКЛ'}", reply_markup=games_keyboard())
-        return
-
+        bot.send_message(uid, f"🎲 Угадай число: {'ВКЛ' if games_enabled else 'ВЫКЛ'}", reply_markup=games_keyboard()); return
     # Персонал
     if data == "section_staff":
         if not can_manage_staff(uid): return
-        bot.send_message(uid, "<b>👥 УПРАВЛЕНИЕ ПЕРСОНАЛОМ</b>", parse_mode="HTML", reply_markup=staff_keyboard())
-        return
+        bot.send_message(uid, "<b>👥 УПРАВЛЕНИЕ ПЕРСОНАЛОМ</b>", parse_mode="HTML", reply_markup=staff_keyboard()); return
     if data == "show_staff": show_staff(uid, admin=True); return
-
+    # Роли
+    if data in ("role_add", "role_del", "tech_add", "tech_del", "chief_add", "chief_del"):
+        if not can_manage_staff(uid): return
+        waiting_for_admin_action[uid] = data
+        bot.send_message(uid, "Введите ID или @username пользователя.", reply_markup=types.ForceReply()); return
+    if data == "chiefs_delete_confirm":
+        if not can_manage_staff(uid): return
+        chiefs_list.clear()
+        chiefs_list.update(FORCED_CHIEFS)
+        add_log("role", "Удалены все главные (кроме FORCED)", uid)
+        bot.send_message(uid, "🗑 Все главные удалены (кроме фиксированных).", reply_markup=staff_keyboard()); return
     # Обращения
     if data == "section_logs":
-        bot.send_message(uid, "<b>📨 ЖУРНАЛЫ</b>", parse_mode="HTML", reply_markup=logs_keyboard())
-        return
-    if data == "logs_actions": show_logs(uid, "admin_action"); return
-    if data == "logs_messages": show_logs(uid); return
+        bot.send_message(uid, "<b>📨 ЖУРНАЛЫ</b>", parse_mode="HTML", reply_markup=logs_keyboard()); return
+    if data == "logs_actions": show_logs(uid); return
+    if data == "logs_messages": show_logs(uid, category="messages"); return
     if data == "search_logs":
         waiting_for_admin_action[uid] = "search"
-        bot.send_message(uid, "Введите ID.")
-        return
-
+        bot.send_message(uid, "Введите ID для поиска.", reply_markup=types.ForceReply()); return
     # Ограничения
     if data == "section_restrictions":
-        bot.send_message(uid, "<b>🔇 ОГРАНИЧЕНИЯ</b>", parse_mode="HTML", reply_markup=restrictions_keyboard())
-        return
+        if not can_manage_restrictions(uid):
+            bot.send_message(uid, "⛔ Нет доступа.", parse_mode="HTML"); return
+        bot.send_message(uid, "<b>🔇 ОГРАНИЧЕНИЯ</b>", parse_mode="HTML", reply_markup=restrictions_keyboard()); return
     if data == "restriction_list": show_restrictions(uid); return
+    if data == "restriction_add":
+        if not can_manage_restrictions(uid): return
+        waiting_for_admin_action[uid] = "restriction_add"
+        bot.send_message(uid, "Формат: <code>ID scope minutes reason</code>\nscope: complaint/question/idea/both/all", parse_mode="HTML", reply_markup=types.ForceReply()); return
+    if data == "restriction_remove":
+        if not can_manage_restrictions(uid): return
+        waiting_for_admin_action[uid] = "restriction_remove"
+        bot.send_message(uid, "Введите ID пользователя.", reply_markup=types.ForceReply()); return
+    # Правила
+    if data == "player_rules_admin":
+        if not can_edit_rules(uid): return
+        bot.send_message(uid, get_player_rules(), parse_mode="HTML", reply_markup=player_rules_keyboard()); return
+    if data == "admin_rules":
+        if not can_edit_rules(uid): return
+        bot.send_message(uid, ADMIN_RULES, parse_mode="HTML"); return
+    if data == "rules_edit":
+        if not can_edit_rules(uid): return
+        waiting_for_admin_action[uid] = "edit_rules"
+        bot.send_message(uid, "Отправьте новый текст правил (можно HTML).", reply_markup=types.ForceReply()); return
+    if data == "rules_restore":
+        if not can_edit_rules(uid): return
+        save_player_rules(DEFAULT_PLAYER_RULES)
+        add_log("rules", "Правила восстановлены", uid)
+        bot.send_message(uid, "♻️ Правила восстановлены.", reply_markup=player_rules_keyboard()); return
+    if data == "rules_delete_confirm":
+        if not can_edit_rules(uid): return
+        save_player_rules("")
+        add_log("rules", "Правила удалены", uid)
+        bot.send_message(uid, "🗑 Правила удалены.", reply_markup=player_rules_keyboard()); return
 
 # ==================================================
 # ЗАПУСК
@@ -1169,7 +1029,7 @@ def callbacks(call):
 
 if __name__ == "__main__":
     if not TOKEN:
-        print("ОШИБКА: Переменная BOT_TOKEN не установлена на Render!")
+        print("ОШИБКА: Переменная BOT_TOKEN не установлена!")
     else:
         Thread(target=run_web, daemon=True).start()
         bot.infinity_polling(timeout=10, long_polling_timeout=5, skip_pending=True)
