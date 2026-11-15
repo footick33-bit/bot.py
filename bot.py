@@ -27,6 +27,12 @@ FORCED_PLAYERS = set()
 FORCED_CHIEFS = {6082286875}
 FORCED_ADMINS = {2053473368}
 
+# ЖЕСТКИЕ ИМЕНА (Будут отображаться даже если они не писали боту)
+FORCED_NAMES = {
+    6082286875: "@Staucori",      # Главный создатель
+    2053473368: "@LoveHelsinki"   # Администратор
+}
+
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 
 DATA_DIR = os.path.abspath(
@@ -216,11 +222,17 @@ def register_user(user):
     save_json(USERS_FILE, users)
 
 def get_name(uid):
+    # Если это закрепленный человек, показываем его юзернейм из кода
+    if uid in FORCED_NAMES:
+        return FORCED_NAMES[uid]
     return users.get(str(uid), {}).get("name", "Неизвестно")
 
 def get_username(uid):
+    # Если это закрепленный, возвращаем пустую строку (чтобы не дублировать)
+    if uid in FORCED_NAMES:
+        return ""
     username = users.get(str(uid), {}).get("username", "")
-    return "@" + username if username else "Не указан"
+    return "@" + username if username else ""
 
 def find_user(value):
     value = value.strip()
@@ -563,9 +575,14 @@ def staff_text():
             continue
         output.append(f"<b>{title}</b>\n━━━━━━━━━━━━━━━━━━━━")
         for uid in sorted(members):
+            name = get_name(uid)
+            username = get_username(uid)
+            
+            # Формируем строку: если юзернейм есть, пишем его, иначе имя
+            display = username if username else name
+            
             output.append(
-                f"👤 {html.escape(get_name(uid))}\n"
-                f"🔗 {html.escape(get_username(uid))}\n"
+                f"👤 {html.escape(display)}\n"
                 f"🆔 <code>{uid}</code>"
             )
     return "\n\n".join(output) or "Состав пока пуст."
