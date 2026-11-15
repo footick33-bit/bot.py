@@ -102,6 +102,7 @@ def can_manage_staff(uid): return uid == OWNER_ID or is_chief(uid)
 def can_manage_maintenance(uid): return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
 def can_manage_restrictions(uid): return uid == OWNER_ID or is_chief(uid)
 def can_edit_rules(uid): return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
+def can_manage_economy(uid): return uid == OWNER_ID or is_chief(uid)
 def can_give_warns(uid):
     if not moderation_enabled: return False
     return uid == OWNER_ID or is_chief(uid) or uid in admins_list
@@ -315,6 +316,26 @@ def staff_keyboard():
     markup.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
     return markup
 
+def logs_keyboard():
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.add(
+        types.InlineKeyboardButton("⚙️ Действия", callback_data="logs_actions"),
+        types.InlineKeyboardButton("📨 Все обращения", callback_data="logs_messages")
+    )
+    markup.add(types.InlineKeyboardButton("🔎 Поиск по ID", callback_data="search_logs"))
+    markup.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
+    return markup
+
+def restrictions_keyboard():
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.add(
+        types.InlineKeyboardButton("➕ Выдать запрет", callback_data="restriction_add"),
+        types.InlineKeyboardButton("➖ Снять запрет", callback_data="restriction_remove")
+    )
+    markup.add(types.InlineKeyboardButton("📋 Активные запреты", callback_data="restriction_list"))
+    markup.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
+    return markup
+
 def settings_keyboard():
     markup = types.InlineKeyboardMarkup()
     markup.add(types.InlineKeyboardButton("🛠 Технические работы: " + ("🔴 ВКЛ" if maintenance_mode else "🟢 ВЫКЛ"), callback_data="maintenance_toggle"))
@@ -428,8 +449,6 @@ def group_word_commands(message):
             "🔊 <b>unmute</b> — снять ограничения.\n"
             "👢 <b>кик</b> — исключить из чата (без бана).\n"
             "🔓 <b>разбан</b> — разбанить пользователя.\n\n"
-            "💰 <b>выдать 10</b> — выдать монеты (ответом на сообщение).\n"
-            "💸 <b>отобрать 10</b> — отобрать монеты (ответом на сообщение).\n\n"
         )
     
     text += "📝 <i>Остальные команды доступны в ЛС бота.</i>"
@@ -788,7 +807,8 @@ def unban_user(message):
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("выдать"))
 def cmd_economy_add(message):
-    if not can_manage_maintenance(message.from_user.id): return
+    # Эти команды работают ТОЛЬКО для Владельца и Главного создателя
+    if not can_manage_economy(message.from_user.id): return
     if not message.reply_to_message:
         return
     try:
@@ -801,7 +821,8 @@ def cmd_economy_add(message):
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("отобрать"))
 def cmd_economy_remove(message):
-    if not can_manage_maintenance(message.from_user.id): return
+    # Эти команды работают ТОЛЬКО для Владельца и Главного создателя
+    if not can_manage_economy(message.from_user.id): return
     if not message.reply_to_message:
         return
     try:
@@ -1129,12 +1150,8 @@ def callbacks(call):
     if data == "section_logs":
         bot.send_message(uid, "<b>📨 ЖУРНАЛЫ</b>", parse_mode="HTML", reply_markup=logs_keyboard())
         return
-    if data == "logs_actions":
-        show_logs(uid, "admin_action")
-        return
-    if data == "logs_messages":
-        show_logs(uid)
-        return
+    if data == "logs_actions": show_logs(uid, "admin_action"); return
+    if data == "logs_messages": show_logs(uid); return
     if data == "search_logs":
         waiting_for_admin_action[uid] = "search"
         bot.send_message(uid, "Введите ID.")
@@ -1142,12 +1159,9 @@ def callbacks(call):
 
     # Ограничения
     if data == "section_restrictions":
-        if not can_manage_restrictions(uid): return
         bot.send_message(uid, "<b>🔇 ОГРАНИЧЕНИЯ</b>", parse_mode="HTML", reply_markup=restrictions_keyboard())
         return
-    if data == "restriction_list":
-        show_restrictions(uid)
-        return
+    if data == "restriction_list": show_restrictions(uid); return
 
 # ==================================================
 # ЗАПУСК
