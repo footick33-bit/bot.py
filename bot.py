@@ -68,8 +68,9 @@ active_games = {}
 maintenance_mode = False
 sleep_mode = False 
 moderation_enabled = True 
-games_enabled = True # НОВОЕ: Включены ли игры
+games_enabled = True
 
+# Инициализация ролей
 techs_list.add(OWNER_ID)
 chiefs_list.update(FORCED_CHIEFS)
 admins_list.update(FORCED_ADMINS)
@@ -292,7 +293,6 @@ def admin_keyboard():
     )
     markup.add(types.InlineKeyboardButton("💰 Выдать монеты", callback_data="economy_add"))
     markup.add(types.InlineKeyboardButton("📊 Проверить баланс", callback_data="economy_check"))
-    # Кнопка для отключения игр
     markup.add(types.InlineKeyboardButton("🎮 Игровой режим", callback_data="games_toggle"))
     return markup
 
@@ -887,18 +887,6 @@ def admin_messages(message):
         waiting_for_admin_action.pop(uid, None)
         return
 
-    if action == "economy_remove":
-        try:
-            parts = text.split()
-            target_id = int(parts[0])
-            amount = int(parts[1])
-            add_coins(target_id, -amount)
-            bot.send_message(uid, f"✅ С пользователя <code>{target_id}</code> списано {amount} монет.", parse_mode="HTML")
-        except:
-            bot.send_message(uid, "❌ Неверный формат. Напишите: <code>ID Сумма</code>")
-        waiting_for_admin_action.pop(uid, None)
-        return
-
     if action == "economy_check":
         try:
             target_id = int(text)
@@ -909,7 +897,6 @@ def admin_messages(message):
         waiting_for_admin_action.pop(uid, None)
         return
 
-    # Дальше остальная логика (правила, поиск, муты)...
     if action == "rules_edit":
         if not can_edit_rules(uid):
             waiting_for_admin_action.pop(uid, None)
