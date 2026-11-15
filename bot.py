@@ -135,7 +135,6 @@ def get_username(uid):
     return "@" + username if username else ""
 
 def get_display_name(uid):
-    # Возвращает @username (если есть) или Имя (если есть), но не ID
     username = get_username(uid)
     if username: return username
     return get_name(uid)
@@ -1166,3 +1165,14 @@ def callbacks(call):
 
     if data == "show_staff": show_staff(uid, admin=True); return
     if data == "admin_rules": bot.send_message(uid, ADMIN_RULES, parse_mode="HTML"); return
+
+# ==================================================
+# ЗАПУСК
+# ==================================================
+
+if __name__ == "__main__":
+    if not TOKEN:
+        print("ОШИБКА: Переменная BOT_TOKEN не установлена на Render!")
+    else:
+        Thread(target=run_web, daemon=True).start()
+        bot.infinity_polling(timeout=10, long_polling_timeout=5, skip_pending=True)
