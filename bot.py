@@ -52,14 +52,15 @@ last_player_submission = {}
 last_admin_action = {}
 
 # ==================================================
-# GITHUB СИНХРОНИЗАЦИЯ (АСИНХРОННАЯ)
+# ОЧЕРЕДЬ СОХРАНЕНИЙ В GITHUB
 # ==================================================
 
 gh = Github(GITHUB_TOKEN)
 repo = gh.get_repo(REPO_NAME)
 
-# Кэш файлов, чтобы не дергать GitHub постоянно
 github_files = {}
+pending_saves = {}
+save_lock = Lock()
 
 def load_from_github(filename, default):
     try:
@@ -70,24 +71,37 @@ def load_from_github(filename, default):
     except Exception:
         return default
 
-def _bg_save(filename, content, sha=None):
-    # Фоновая функция, которая не блокирует бота
-    try:
-        if sha:
-            repo.update_file(filename, f"Update {filename}", content, sha)
-        else:
-            repo.create_file(filename, f"Create {filename}", content)
-    except Exception as e:
-        print(f"Ошибка фонового сохранения ({filename}): {e}")
+def queue_save(filename, data):
+    # Просто кладем данные в очередь, не трогая GitHub
+    with save_lock:
+        pending_saves[filename] = data
 
-def save_to_github(filename, data):
-    # Сохраняем мгновенно в память и запускаем фоновое сохранение
-    try:
-        content = json.dumps(data, ensure_ascii=False, indent=4)
-        sha = github_files.get(filename)
-        Thread(target=_bg_save, args=(filename, content, sha), daemon=True).start()
-    except Exception as e:
-        print(f"Ошибка подготовки к сохранению ({filename}): {e}")
+def background_saver():
+    # Этот поток работает в фоне и раз в 5 секунд проверяет, есть ли что сохранить
+    while True:
+        time.sleep(5)
+        with save_lock:
+            if not pending_saves:
+                continue
+            
+            # Забираем все накопленные данные и очищаем очередь
+            to_save = pending_saves.copy()
+            pending_saves.clear()
+
+        for filename, data in to_save.items():
+            try:
+                content = json.dumps(data, ensure_ascii=False, indent=4)
+                sha = github_files.get(filename)
+                if sha:
+                    res = repo.update_file(filename, f"Update {filename}", content, sha)
+                else:
+                    res = repo.create_file(filename, f"Create {filename}", content)
+                github_files[filename] = res["content"].sha
+            except Exception as e:
+                print(f"Ошибка сохранения в GitHub ({filename}): {e}")
+
+# Запускаем фоновый поток
+Thread(target=background_saver, daemon=True).start()
 
 # ==================================================
 # ДАННЫЕ
@@ -159,16 +173,16 @@ def save_roles():
         "chiefs": sorted(chiefs_list),
         "techs": sorted(techs_list)
     }
-    save_to_github("roles.json", data)
+    queue_save("roles.json", data)
 
 def save_restrictions():
-    save_to_github("restrictions.json", restrictions)
+    queue_save("restrictions.json", restrictions)
 
 def save_warns():
-    save_to_github("warns.json", warns)
+    queue_save("warns.json", warns)
 
 def save_economy():
-    save_to_github("economy.json", economy)
+    queue_save("economy.json", economy)
 
 def save_settings():
     data = {
@@ -176,10 +190,10 @@ def save_settings():
         "sleep": sleep_mode,
         "moderation": moderation_enabled
     }
-    save_to_github("settings.json", data)
+    queue_save("settings.json", data)
 
 def save_player_rules(value):
-    save_to_github("rules.json", {"player_rules": value})
+    queue_save("rules.json", {"player_rules": value})
 
 # Инициализация
 techs_list.add(OWNER_ID)
@@ -214,7 +228,7 @@ def user_info(user):
 
 def register_user(user):
     users[str(user.id)] = user_info(user)
-    save_to_github("users.json", users)
+    queue_save("users.json", users)
 
 def get_name(uid):
     if uid in FORCED_NAMES: return FORCED_NAMES[uid]
@@ -251,7 +265,7 @@ def write_log(category, actor=None, details=None):
     if not isinstance(logs, list): logs = []
     logs.append(entry)
     if len(logs) > 100: logs = logs[-100:]
-    save_to_github("logs.jsonl", logs)
+    queue_save("logs.jsonl", logs)
 
 def log_admin_action(user, action, details=None):
     write_log("admin_action", user_info(user), {"action": action, **(details or {})})
