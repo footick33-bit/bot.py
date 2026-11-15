@@ -76,7 +76,8 @@ warns = {}
 waiting_for_admin_action = {}
 waiting_for_player_action = {}
 pending_restrictions = {}
-active_games = {}
+active_games = {} # Обычная (1-100)
+mega_games = {}   # Мега (1-1000)
 
 # РЕЖИМЫ
 maintenance_mode = False
@@ -691,17 +692,19 @@ def group_word_commands(message):
     text = (
         "🤖 <b>ДОСТУПНЫЕ КОМАНДЫ НА ЭТОМ СЕРВЕРЕ</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "🎲 <b>угадай</b> (или <b>число</b>) — запустить игру «Угадай число».\n"
-        "📊 <b>warns</b> — показать ваши активные предупреждения.\n\n"
+        "🎲 <b>угадай</b> (или <b>число</b>) — запустить игру «Угадай число» (1-100).\n"
+        "🧠 <b>мега</b> — запустить игру «Мега число» (1-1000).\n"
+        "📊 <b>my warns</b> — показать ваши активные предупреждения.\n\n"
     )
     
     if moderation_enabled:
         text += (
             "━━━━━━━━━━━━━━━━━━━━\n"
             "🛡 <i>Команды администрации (только ответом на сообщение):</i>\n"
-            "🔨 <b>warn Причина</b> — выдать предупреждение.\n"
+            "🔨 <b>Warn Причина</b> — выдать предупреждение.\n"
             "🔧 <b>unwarn</b> — снять все варны.\n"
-            "🔇 <b>mute 1ч Причина</b> — выдать мут (м/ч/д).\n"
+            "🔍 <b>Warns @username</b> — посмотреть варны человека.\n"
+            "🔇 <b>Mute 1 минута Причина</b> — выдать мут.\n"
             "🔊 <b>unmute</b> — снять ограничения.\n"
             "🔓 <b>разбан</b> — разбанить пользователя.\n\n"
         )
@@ -733,7 +736,6 @@ def give_warn(message):
     if maintenance_mode: return
     
     text_lower = message.text.lower()
-    # Жесткая проверка: обрабатываем ТОЛЬКО "warn" или "warn <текст>", но НЕ "warns"
     if not (text_lower == "warn" or text_lower.startswith("warn ")):
         return
         
@@ -743,7 +745,7 @@ def give_warn(message):
         return
         
     if not message.reply_to_message:
-        bot.reply_to(message, "❌ Чтобы выдать warn, ответьте на сообщение нарушителя и напишите: <code>warn Причина</code>", parse_mode="HTML")
+        bot.reply_to(message, "❌ Чтобы выдать warn, ответьте на сообщение нарушителя и напишите: <code>Warn Причина</code>", parse_mode="HTML")
         return
         
     target_user = message.reply_to_message.from_user
@@ -789,7 +791,6 @@ def give_warn(message):
     if count >= 3:
         apply_restriction(target_id, "all", 30 * 24 * 60 * 60, "3 предупреждения", message.from_user.id)
         
-        # РЕАЛЬНЫЙ БАН В TELEGRAM
         try:
             bot.kick_chat_member(message.chat.id, target_id, until_date=int(time.time()) + 30 * 24 * 60 * 60)
             text += (
@@ -833,19 +834,53 @@ def remove_warn(message):
     else:
         bot.reply_to(message, "ℹ️ У этого пользователя нет активных варнов.")
 
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and (m.text.lower() == "warns" or m.text.lower().startswith("warns ")))
-def check_warns(message):
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and (m.text.lower() == "my warns" or m.text.lower() == "warns"))
+def check_my_warns(message):
     if sleep_mode: return
     if maintenance_mode: return
     
-    if message.reply_to_message:
-        target_user = message.reply_to_message.from_user
-        target_id = target_user.id
-        target_name = target_user.first_name or "Игрок"
-    else:
-        target_id = message.from_user.id
-        target_name = message.from_user.first_name or "Игрок"
+    target_user = message.from_user
+    target_id = target_user.id
+    target_name = target_user.first_name or "Игрок"
 
+    user_warns = get_user_warns(target_id)
+    
+    if not user_warns:
+        bot.reply_to(message, f"✅ У вас нет активных предупреждений.", parse_mode="HTML")
+        return
+        
+    text = f"📊 <b>ВАШИ ПРЕДУПРЕЖДЕНИЯ:</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+    
+    for i, warn in enumerate(user_warns, 1):
+        text += (
+            f"{i}. 📌 {html.escape(warn['reason'])}\n"
+            f"   ⏳ Сгорит: {format_time(warn['until'])} МСК\n"
+        )
+        
+    text += f"\n🔴 Всего: <b>{len(user_warns)}/3</b>"
+    if len(user_warns) >= 3:
+        text += " (Забанен на месяц)"
+        
+    bot.reply_to(message, text, parse_mode="HTML")
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("warns "))
+def check_warns_other(message):
+    if sleep_mode: return
+    if maintenance_mode: return
+    
+    args = message.text.split(maxsplit=1)
+    if len(args) < 2:
+        bot.reply_to(message, "❌ Используйте: <code>Warns @username</code> или <code>Warns ID</code>", parse_mode="HTML")
+        return
+        
+    target_input = args[1].strip()
+    target_id = find_user(target_input)
+    
+    if target_id is None:
+        bot.reply_to(message, "❌ Пользователь не найден. Возможно он не писал в чат или боту.")
+        return
+        
+    target_name = get_name(target_id)
     user_warns = get_user_warns(target_id)
     
     if not user_warns:
@@ -883,7 +918,6 @@ def give_mute(message):
     target_id = target_user.id
     target_name = target_user.first_name or "Игрок"
     
-    # Парсим время: "Mute 1 минута Причина"
     text_parts = message.text.split(maxsplit=3)
     if len(text_parts) < 3:
         bot.reply_to(message, "❌ Используйте: ответ + <code>Mute 1 минута Причина</code>", parse_mode="HTML")
@@ -913,7 +947,6 @@ def give_mute(message):
         
     until = apply_restriction(target_id, "all", duration, reason, message.from_user.id)
     
-    # РЕАЛЬНЫЙ МУТ В TELEGRAM
     try:
         bot.restrict_chat_member(
             message.chat.id, 
@@ -957,7 +990,6 @@ def remove_mute(message):
     target_name = target_user.first_name or "Игрок"
     
     if remove_restrictions(target_id):
-        # Размут в Telegram
         try:
             bot.restrict_chat_member(
                 message.chat.id, 
@@ -993,14 +1025,12 @@ def unban_user(message):
     target_id = target_user.id
     target_name = target_user.first_name or "Игрок"
     
-    # Снимаем все варны и муты
     if str(target_id) in warns:
         warns.pop(str(target_id))
         save_warns()
         
     remove_restrictions(target_id)
     
-    # Разбан в Telegram
     try:
         bot.unban_chat_member(message.chat.id, target_id)
     except Exception as e:
@@ -1605,7 +1635,7 @@ def admin_group_reply(message):
         bot.reply_to(message, "❌ Не удалось отправить ответ.")
 
 # ==================================================
-# ИГРА "УГАДАЙ ЧИСЛО" (2 ЭТАП)
+# ИГРЫ: УГАДАЙ ЧИСЛО И МЕГА ЧИСЛО
 # ==================================================
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["угадай", "число"])
@@ -1617,7 +1647,7 @@ def start_guess_game(message):
         
     chat_id = message.chat.id
     
-    if chat_id in active_games:
+    if chat_id in active_games or chat_id in mega_games:
         bot.reply_to(message, "⚠️ Игра уже идет! Попробуйте угадать текущее число.")
         return
         
@@ -1634,11 +1664,10 @@ def start_guess_game(message):
         parse_mode="HTML"
     )
 
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.chat.id in active_games and m.text and m.text.isdigit())
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.isdigit() and m.chat.id in active_games)
 def check_guess(message):
     if sleep_mode: return
-    if maintenance_mode:
-        return
+    if maintenance_mode: return
         
     chat_id = message.chat.id
     guess = int(message.text)
@@ -1653,6 +1682,61 @@ def check_guess(message):
         bot.reply_to(message, f"📈 Число <b>меньше</b>, чем {guess}.", parse_mode="HTML")
     else:
         del active_games[chat_id]
+        winner_name = html.escape(message.from_user.first_name or "Игрок")
+        
+        bot.reply_to(
+            message,
+            f"🎉 <b>ПОБЕДА!</b> 🎉\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"👤 {winner_name} угадал(а) число <b>{secret_number}</b>!\n"
+            f"🏆 Поздравляем!",
+            parse_mode="HTML"
+        )
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["мега", "мега число"])
+def start_mega_game(message):
+    if sleep_mode: return
+    if maintenance_mode:
+        bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
+        return
+        
+    chat_id = message.chat.id
+    
+    if chat_id in active_games or chat_id in mega_games:
+        bot.reply_to(message, "⚠️ Игра уже идет! Попробуйте угадать текущее число.")
+        return
+        
+    secret_number = random.randint(1, 1000)
+    mega_games[chat_id] = secret_number
+    
+    bot.reply_to(
+        message,
+        "🧠 <b>МЕГА ЧИСЛО</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Я загадал число от <b>1 до 1000</b>.\n"
+        "Пишите свои варианты в чат!\n\n"
+        "<i>Я буду подсказывать: «Больше» или «Меньше».</i>",
+        parse_mode="HTML"
+    )
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.isdigit() and m.chat.id in mega_games)
+def check_mega_guess(message):
+    if sleep_mode: return
+    if maintenance_mode: return
+        
+    chat_id = message.chat.id
+    guess = int(message.text)
+    secret_number = mega_games[chat_id]
+    
+    if guess < 1 or guess > 1000:
+        return
+        
+    if guess < secret_number:
+        bot.reply_to(message, f"📉 Число <b>больше</b>, чем {guess}.", parse_mode="HTML")
+    elif guess > secret_number:
+        bot.reply_to(message, f"📈 Число <b>меньше</b>, чем {guess}.", parse_mode="HTML")
+    else:
+        del mega_games[chat_id]
         winner_name = html.escape(message.from_user.first_name or "Игрок")
         
         bot.reply_to(
