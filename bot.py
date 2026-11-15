@@ -290,8 +290,6 @@ def admin_keyboard():
         types.InlineKeyboardButton("🔇 Ограничения", callback_data="section_restrictions"),
         types.InlineKeyboardButton("🛠 Настройки", callback_data="section_settings")
     )
-    markup.add(types.InlineKeyboardButton("💰 Выдать монеты", callback_data="economy_add"))
-    markup.add(types.InlineKeyboardButton("📊 Проверить баланс", callback_data="economy_check"))
     markup.add(types.InlineKeyboardButton("🎮 Игровой режим", callback_data="games_toggle"))
     markup.add(
         types.InlineKeyboardButton("📜 Правила игроков", callback_data="player_rules_admin"),
@@ -431,6 +429,8 @@ def group_word_commands(message):
             "🔊 <b>unmute</b> — снять ограничения.\n"
             "👢 <b>кик</b> — исключить из чата (без бана).\n"
             "🔓 <b>разбан</b> — разбанить пользователя.\n\n"
+            "💰 <b>выдать 10</b> — выдать монеты (ответом на сообщение).\n"
+            "💸 <b>отобрать 10</b> — отобрать монеты (ответом на сообщение).\n\n"
         )
     
     text += "📝 <i>Остальные команды доступны в ЛС бота.</i>"
@@ -782,6 +782,30 @@ def unban_user(message):
 # ЭКОНОМИКА В ЧАТЕ
 # ==================================================
 
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("выдать"))
+def cmd_economy_add(message):
+    if not can_manage_maintenance(message.from_user.id): return
+    if not message.reply_to_message:
+        return
+    try:
+        amount = int(message.text.split()[1])
+        target_id = message.reply_to_message.from_user.id
+        add_coins(target_id, amount)
+        bot.reply_to(message, f"✅ Пользователю {html.escape(get_display_name(target_id))} выдано {amount} 🪙")
+    except: pass
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("отобрать"))
+def cmd_economy_remove(message):
+    if not can_manage_maintenance(message.from_user.id): return
+    if not message.reply_to_message:
+        return
+    try:
+        amount = int(message.text.split()[1])
+        target_id = message.reply_to_message.from_user.id
+        add_coins(target_id, -amount)
+        bot.reply_to(message, f"✅ У пользователя {html.escape(get_display_name(target_id))} отобрано {amount} 🪙")
+    except: pass
+
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["баланс", "монеты"])
 def cmd_balance(message):
     if sleep_mode or maintenance_mode: return
@@ -828,70 +852,6 @@ def cmd_leaders(message):
         text += f"{i}. {html.escape(name)} — <b>{coins} 🪙</b>\n"
         
     bot.reply_to(message, text, parse_mode="HTML")
-
-# ==================================================
-# АДМИНСКИЕ КОМАНДЫ И ЭКОНОМИКА В ЛС
-# ==================================================
-
-@bot.message_handler(chat_types=["private"], func=lambda m: has_full_access(m.from_user.id), content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation"])
-def admin_messages(message):
-    if sleep_mode: return
-    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id) and not is_tech(message.from_user.id): return
-        
-    uid = message.from_user.id
-    register_user(message.from_user)
-    text = (message.text or "").strip()
-
-    if text.lower() == "отмена":
-        waiting_for_admin_action.pop(uid, None)
-        pending_restrictions.pop(uid, None)
-        bot.send_message(uid, "❌ Действие отменено.")
-        return
-
-    if waiting_for_player_action.get(uid):
-        return
-
-    action = waiting_for_admin_action.get(uid)
-    if not action:
-        return
-    if message.content_type != "text":
-        bot.send_message(uid, "⚠️ Отправьте текст.")
-        return
-
-    if action == "economy_add":
-        try:
-            parts = text.split()
-            target_id = int(parts[0])
-            amount = int(parts[1])
-            add_coins(target_id, amount)
-            bot.send_message(uid, f"✅ Пользователю <code>{target_id}</code> начислено {amount} монет.", parse_mode="HTML")
-        except:
-            bot.send_message(uid, "❌ Неверный формат. Напишите: <code>ID Сумма</code>")
-        waiting_for_admin_action.pop(uid, None)
-        return
-
-    if action == "economy_check":
-        try:
-            target_id = int(text)
-            coins = get_user_coins(target_id)
-            bot.send_message(uid, f"💰 У пользователя <code>{target_id}</code> баланс: <b>{coins} 🪙</b>", parse_mode="HTML")
-        except:
-            bot.send_message(uid, "❌ Введите ID.")
-        waiting_for_admin_action.pop(uid, None)
-        return
-
-    if action == "rules_edit":
-        if not can_edit_rules(uid):
-            waiting_for_admin_action.pop(uid, None)
-            bot.send_message(uid, "⛔ Изменять правила не разрешено.")
-            return
-        if not text:
-            bot.send_message(uid, "Текст правил не может быть пустым.")
-            return
-        save_player_rules(text)
-        waiting_for_admin_action.pop(uid, None)
-        bot.send_message(uid, "✅ <b>Правила успешно обновлены.</b>", parse_mode="HTML", reply_markup=player_rules_keyboard())
-        return
 
 # ==================================================
 # ОБРАБОТКА ОБРАЩЕНИЙ ИГРОКОВ
@@ -1149,18 +1109,6 @@ def callbacks(call):
         if not can_manage_maintenance(uid): return
         games_enabled = not games_enabled
         bot.send_message(uid, f"🎲 Угадай число: {'ВКЛ' if games_enabled else 'ВЫКЛ'}", reply_markup=games_keyboard())
-        return
-
-    # Экономика
-    if data == "economy_add":
-        if not can_manage_maintenance(uid): return
-        waiting_for_admin_action[uid] = "economy_add"
-        bot.send_message(uid, "Введите: <code>ID Сумма</code>", parse_mode="HTML")
-        return
-    if data == "economy_check":
-        if not can_manage_maintenance(uid): return
-        waiting_for_admin_action[uid] = "economy_check"
-        bot.send_message(uid, "Введите ID для проверки:")
         return
 
     if data == "show_staff": show_staff(uid, admin=True); return
