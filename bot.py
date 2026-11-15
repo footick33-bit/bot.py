@@ -52,7 +52,7 @@ last_player_submission = {}
 last_admin_action = {}
 
 # ==================================================
-# ОЧЕРЕДЬ СОХРАНЕНИЙ В GITHUB
+# ОЧЕРЕДЬ СОХРАНЕНИЙ В GITHUB (ФОНОВАЯ, БЕЗ ЗАВИСАНИЙ)
 # ==================================================
 
 gh = Github(GITHUB_TOKEN)
@@ -72,19 +72,15 @@ def load_from_github(filename, default):
         return default
 
 def queue_save(filename, data):
-    # Просто кладем данные в очередь, не трогая GitHub
     with save_lock:
         pending_saves[filename] = data
 
 def background_saver():
-    # Этот поток работает в фоне и раз в 5 секунд проверяет, есть ли что сохранить
     while True:
-        time.sleep(5)
+        time.sleep(10)
         with save_lock:
             if not pending_saves:
                 continue
-            
-            # Забираем все накопленные данные и очищаем очередь
             to_save = pending_saves.copy()
             pending_saves.clear()
 
@@ -100,7 +96,6 @@ def background_saver():
             except Exception as e:
                 print(f"Ошибка сохранения в GitHub ({filename}): {e}")
 
-# Запускаем фоновый поток
 Thread(target=background_saver, daemon=True).start()
 
 # ==================================================
@@ -195,7 +190,6 @@ def save_settings():
 def save_player_rules(value):
     queue_save("rules.json", {"player_rules": value})
 
-# Инициализация
 techs_list.add(OWNER_ID)
 chiefs_list.update(FORCED_CHIEFS)
 admins_list.update(FORCED_ADMINS)
