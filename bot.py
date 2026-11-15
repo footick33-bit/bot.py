@@ -52,30 +52,42 @@ last_player_submission = {}
 last_admin_action = {}
 
 # ==================================================
-# GITHUB СИНХРОНИЗАЦИЯ
+# GITHUB СИНХРОНИЗАЦИЯ (АСИНХРОННАЯ)
 # ==================================================
 
 gh = Github(GITHUB_TOKEN)
 repo = gh.get_repo(REPO_NAME)
 
+# Кэш файлов, чтобы не дергать GitHub постоянно
+github_files = {}
+
 def load_from_github(filename, default):
     try:
         contents = repo.get_contents(filename)
         data = base64.b64decode(contents.content).decode('utf-8')
+        github_files[filename] = contents.sha
         return json.loads(data)
     except Exception:
         return default
 
-def save_to_github(filename, data):
+def _bg_save(filename, content, sha=None):
+    # Фоновая функция, которая не блокирует бота
     try:
-        content = json.dumps(data, ensure_ascii=False, indent=4)
-        try:
-            contents = repo.get_contents(filename)
-            repo.update_file(contents.path, f"Update {filename}", content, contents.sha)
-        except:
+        if sha:
+            repo.update_file(filename, f"Update {filename}", content, sha)
+        else:
             repo.create_file(filename, f"Create {filename}", content)
     except Exception as e:
-        print(f"Ошибка сохранения в GitHub ({filename}): {e}")
+        print(f"Ошибка фонового сохранения ({filename}): {e}")
+
+def save_to_github(filename, data):
+    # Сохраняем мгновенно в память и запускаем фоновое сохранение
+    try:
+        content = json.dumps(data, ensure_ascii=False, indent=4)
+        sha = github_files.get(filename)
+        Thread(target=_bg_save, args=(filename, content, sha), daemon=True).start()
+    except Exception as e:
+        print(f"Ошибка подготовки к сохранению ({filename}): {e}")
 
 # ==================================================
 # ДАННЫЕ
