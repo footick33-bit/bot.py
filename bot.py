@@ -21,6 +21,10 @@ OWNER_ID = 5267430956
 ADMIN_CHAT_ID = -1004362249784
 COMPLAINTS_TOPIC_ID = 936
 
+# Канал для логов (если нужно) и Чат для магазина (88)
+LOG_CHANNEL_ID = -1004499218474
+SHOP_CHAT_ID = 88 
+
 FORCED_CHIEFS = {6082286875}
 FORCED_ADMINS = {2053473368}
 FORCED_TECHS = {8309209470}
@@ -63,7 +67,6 @@ vip_until = {}
 free_bets = {}
 active_casino_games = {}
 active_mines = {}
-shop_chat_ids = {} # Храним ID чата, где открыли магазин
 
 waiting_for_admin_action = {}
 waiting_for_player_action = {}
@@ -674,7 +677,6 @@ def cmd_balance(message):
 def cmd_shop(message):
     if sleep_mode or maintenance_mode: return
     if not games_enabled: return bot.reply_to(message, "🎮 Игры отключены.")
-    shop_chat_ids[message.from_user.id] = message.chat.id
     bot.reply_to(message, "🛒 <b>МАГАЗИН</b>\nВыберите товар:", parse_mode="HTML", reply_markup=shop_keyboard())
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "лидеры")
@@ -733,7 +735,7 @@ def casino_callbacks(call):
             txt = "🎲 <b>КУБИКИ</b>\n\nБросаются 2 кубика. Если сумма очков больше 7 — вы выиграли x2!"
             m.add(types.InlineKeyboardButton("Играть", callback_data="cas_play_dice"))
         elif data == "cas_info_num":
-            txt = "🔢 <b>УГАДАЙ ЧИСЛО</b>\n\nБот загадает число от 1 до 22. У вас 5 попыток. Угадали — забираете x2!"
+            txt = "🔢 <b>УГАДАЙ ЧИСЛО</b>\n\nБот загадает число от 1 до 24. У вас 4 попытки. Угадали — забираете x2!"
             m.add(types.InlineKeyboardButton("Играть", callback_data="cas_play_num"))
         elif data == "cas_info_mines":
             txt = "💣 <b>МИННОЕ ПОЛЕ</b>\n\nПоле 5x5, 5 мин. За каждую безопасную клетку +80% от ставки. Попадете на мину — теряете всё! Забрать можно в любой момент."
@@ -773,10 +775,10 @@ def casino_callbacks(call):
         return bot.edit_message_text(f"🎲 <b>КУБИКИ</b>\n\nВыпало: {d1} + {d2} = {sum_d}\n{'🎉 Победа! Вы выиграли ' + str(bet*2) if win else '😢 Проигрыш (сумма <= 7).'}", call.message.chat.id, call.message.message_id, parse_mode="HTML")
 
     if data == "cas_play_num":
-        game["secret"] = random.randint(1, 22)
-        game["attempts"] = 5
+        game["secret"] = random.randint(1, 24)
+        game["attempts"] = 4
         game["type"] = "num"
-        return bot.edit_message_text("🔢 <b>УГАДАЙ ЧИСЛО</b>\n\nЯ загадал число от 1 до 22.\nНапишите ваш вариант в чат.", call.message.chat.id, call.message.message_id, parse_mode="HTML")
+        return bot.edit_message_text("🔢 <b>УГАДАЙ ЧИСЛО</b>\n\nЯ загадал число от 1 до 24.\nНапишите ваш вариант в чат.", call.message.chat.id, call.message.message_id, parse_mode="HTML")
 
     if data == "cas_play_mines":
         game["type"] = "mines"
@@ -838,7 +840,7 @@ def handle_all_numbers(message):
     
     game = active_casino_games.get(uid)
     if game and game.get("type") == "num":
-        if guess < 1 or guess > 22: return bot.reply_to(message, "❌ От 1 до 22.")
+        if guess < 1 or guess > 24: return bot.reply_to(message, "❌ От 1 до 24.")
         game["attempts"] -= 1
         secret = game["secret"]; bet = game["bet"]
         
@@ -917,9 +919,6 @@ def shop_buy_callback(call):
         return
         
     uid = call.from_user.id
-    # Берем ID чата, где открывали магазин. Если нет - берем текущий.
-    target_chat_id = shop_chat_ids.get(uid, call.message.chat.id)
-    
     item = call.data.replace("shop_buy_", "")
     coins = get_user_coins(uid)
     
@@ -959,8 +958,11 @@ def shop_buy_callback(call):
     try: bot.delete_message(call.message.chat.id, call.message.message_id)
     except: pass
     
-    # Отправляем уведомление в правильный чат
-    bot.send_message(target_chat_id, res, parse_mode="HTML")
+    try:
+        bot.send_message(SHOP_CHAT_ID, res, parse_mode="HTML")
+    except Exception as e:
+        print(f"Ошибка отправки в чат {SHOP_CHAT_ID}: {e}")
+        bot.send_message(call.message.chat.id, res, parse_mode="HTML")
 
 # ==================================================
 # ЛС ОБРАБОТЧИКИ
