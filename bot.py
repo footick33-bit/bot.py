@@ -291,7 +291,7 @@ def shop_keyboard():
     m.add(types.InlineKeyboardButton("🎁 Сундук удачи | 300", callback_data="shop_info_chest"))
     m.add(types.InlineKeyboardButton("⭐ VIP статус (7 дней) | 10000", callback_data="shop_info_vip"))
     m.add(types.InlineKeyboardButton("🎟 Бесплатная ставка | 1500", callback_data="shop_info_freebet"))
-    m.add(types.InlineKeyboardButton("👑 Бронирование сверхдержавы | 99,9кк", callback_data="shop_info_empire"))
+    m.add(types.InlineKeyboardButton("👑 Сверхдержава | 99ккк", callback_data="shop_info_empire"))
     return m
 
 def staff_text():
@@ -358,30 +358,30 @@ def group_word_commands(message):
         bot.reply_to(message, "🔧 <b>ПРОШУ ПРОЩЕНИЯ ЗА ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n\nВ данный момент бот временно ограничен в функционале из-за технических работ на сервере. Мы уже работаем над восстановлением!\n\n📊 <b>Доступные команды:</b>\nстатус — статус сервера.", parse_mode="HTML"); return
     
     text = (
-        "🤖 <b>ДОСТУПНЫЕ КОМАНДЫ НА ЭТОМ СЕРВЕРЕ</b>\n"
-        "🎲 <b>угадай</b> — запустить игру «Угадай число».\n"
-        "🛒 <b>магазин</b> — купить бафы и бусты.\n"
-        "🏆 <b>лидеры</b> — топ игроков по монетам.\n"
-        "💰 <b>баланс</b> — узнать свои монеты.\n"
-        "📊 <b>my warns</b> — показать предупреждения.\n"
-        "📊 <b>статус</b> — статус сервера.\n"
-        "🎰 <b>казино [сумма]</b> — сыграть в казино.\n\n"
+        "🤖 <b>ДОСТУПНЫЕ КОМАНДЫ НА ЭТОМ СЕРВЕРЕ</b>\n\n"
+        "🎲 <b>угадай</b> — запустить игру «Угадай число» (награда 10 монет).\n"
+        "🛒 <b>магазин</b> — купить бафы и бусты за монеты.\n"
+        "🏆 <b>лидеры</b> — посмотреть топ игроков по монетам.\n"
+        "💰 <b>баланс</b> — узнать количество своих монет.\n"
+        "📊 <b>my warns</b> — показать ваши активные предупреждения.\n"
+        "📊 <b>статус</b> — узнать текущий статус сервера.\n"
+        "🎰 <b>казино [сумма]</b> — сыграть в казино на монеты.\n\n"
     )
     text += (
-        "💰 <b>выдать 10</b> — выдать монеты (ответом).\n"
-        "💸 <b>отобрать 10</b> — отобрать монеты (ответом).\n\n"
+        "💰 <b>выдать 10</b> — выдать монеты (ответом на сообщение).\n"
+        "💸 <b>отобрать 10</b> — отобрать монеты (ответом на сообщение).\n\n"
     )
     if moderation_enabled:
         text += (
             "🛡 <i>Команды администрации:</i>\n"
-            "🔨 <b>Warn Причина</b>\n"
-            "🔧 <b>unwarn</b>\n"
-            "🔍 <b>Warns @username</b>\n"
-            "🔇 <b>Mute 1 минута Причина</b>\n"
-            "🔊 <b>unmute</b>\n"
-            "👢 <b>кик</b>\n"
-            "🚫 <b>бан</b> / <b>бан 7 дней Причина</b>\n"
-            "🔓 <b>разбан</b>\n\n"
+            "🔨 <b>Warn Причина</b> — выдать предупреждение.\n"
+            "🔧 <b>unwarn</b> — снять предупреждения.\n"
+            "🔍 <b>Warns @username</b> — проверить варны игрока.\n"
+            "🔇 <b>Mute 1 минута Причина</b> — выдать мут.\n"
+            "🔊 <b>unmute</b> — снять мут.\n"
+            "👢 <b>кик</b> — исключить из чата.\n"
+            "🚫 <b>бан</b> / <b>бан 7 дней Причина</b> — забанить.\n"
+            "🔓 <b>разбан</b> — разбанить пользователя.\n\n"
         )
     text += "📝 <i>Остальные команды в ЛС бота.</i>"
     markup = types.InlineKeyboardMarkup()
@@ -591,10 +591,12 @@ def cmd_shop(message):
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "лидеры")
 def cmd_leaders(message):
     if sleep_mode or maintenance_mode: return
-    if not economy: return bot.reply_to(message, "🏆 Нет монет.")
-    text = "🏆 <b>ЛИДЕРЫ</b>\n"
+    if not economy:
+        return bot.reply_to(message, "🏆 <b>ТОП ИГРОКОВ</b>\n━━━━━━━━━━━━━━━━━━━━\n\n😔 Пока что здесь пусто... Станьте первым, кто заработает монеты! Играйте в «Угадай число» или в казино, чтобы попасть в этот список.", parse_mode="HTML")
+    text = "🏆 <b>ТОП ИГРОКОВ ПО МОНЕТАМ</b>\n━━━━━━━━━━━━━━━━━━━━\n"
     for i, (uid_str, coins) in enumerate(sorted(economy.items(), key=lambda x: x[1], reverse=True)[:10], 1):
-        text += f"{i}. {html.escape(get_display_name(int(uid_str)))} — {coins} 🪙\n"
+        vip_star = "⭐ " if vip_until.get(int(uid_str), 0) > time.time() else ""
+        text += f"{i}. {vip_star}{html.escape(get_display_name(int(uid_str)))} — <b>{coins} 🪙</b>\n"
     bot.reply_to(message, text, parse_mode="HTML")
 
 # ==================================================
@@ -679,7 +681,7 @@ def casino_callbacks(call):
         win = sum_d > 7
         if win: add_coins(uid, bet * 2)
         del active_casino_games[uid]
-        return bot.edit_message_text(f"🎲 <b>КУБИКИ</b>\n\nВыпало: {d1} + {d2} = {sum_d}\n{'🎉 Победа! Вы выиграли ' + str(bet*2) if win else '😢 Проигрыш (сумма <= 7).'}", call.message.chat.id, call.message.message_id)
+        return bot.edit_message_text(f"🎲 <b>КУБИКИ</b>\n\nВыпало: {d1} + {d2} = {sum_d}\n{'🎉 Победа! Вы выиграли ' + str(bet*2) if win else '😢 Проигрыш (сумма <= 7).'}", call.message.chat.id, call.message.message_id, parse_mode="HTML")
 
     if data == "cas_play_num":
         game["secret"] = random.randint(1, 13)
@@ -840,7 +842,7 @@ def start_guess_game(message):
     register_user(message.from_user)
     if chat_id in active_games: return bot.reply_to(message, "⚠️ Игра уже идет.")
     active_games[chat_id] = random.randint(1, 100)
-    bot.reply_to(message, "🎲 <b>ИГРА «УГАДАЙ ЧИСЛО»</b>\nОт 1 до 100. Пишите варианты!\n\n<i>За победу вы получите 3 монеты!</i>", parse_mode="HTML")
+    bot.reply_to(message, "🎲 <b>ИГРА «УГАДАЙ ЧИСЛО»</b>\nОт 1 до 100. Пишите варианты!\n\n<i>За победу вы получите 10 монет!</i>", parse_mode="HTML")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.chat.id in active_games and m.text and m.text.isdigit())
 def check_guess(message):
@@ -854,8 +856,8 @@ def check_guess(message):
     elif guess > secret: bot.reply_to(message, f"📈 Меньше, чем {guess}.")
     else:
         del active_games[chat_id]
-        add_coins(message.from_user.id, 3)
-        bot.reply_to(message, f"🎉 <b>ПОБЕДА!</b> Число {secret}. +3 🪙", parse_mode="HTML")
+        add_coins(message.from_user.id, 10)
+        bot.reply_to(message, f"🎉 <b>ПОБЕДА!</b> Число {secret}. +10 🪙", parse_mode="HTML")
 
 # ==================================================
 # ЛС ОБРАБОТЧИКИ
