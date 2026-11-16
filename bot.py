@@ -63,6 +63,7 @@ vip_until = {}
 free_bets = {}
 active_casino_games = {}
 active_mines = {}
+shop_chat_ids = {} # Храним ID чата, где открыли магазин
 
 waiting_for_admin_action = {}
 waiting_for_player_action = {}
@@ -673,6 +674,7 @@ def cmd_balance(message):
 def cmd_shop(message):
     if sleep_mode or maintenance_mode: return
     if not games_enabled: return bot.reply_to(message, "🎮 Игры отключены.")
+    shop_chat_ids[message.from_user.id] = message.chat.id
     bot.reply_to(message, "🛒 <b>МАГАЗИН</b>\nВыберите товар:", parse_mode="HTML", reply_markup=shop_keyboard())
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "лидеры")
@@ -809,23 +811,25 @@ def mine_callback(call):
     uid = call.from_user.id
     game = active_mines.get(uid)
     if not game: return bot.answer_callback_query(call.id, "Игра не найдена.", show_alert=True)
+    
+    chat_id = game.get("chat_id", call.message.chat.id)
+    
     if call.data == "mine_take":
         add_coins(uid, int(game["win_sum"]))
-        bot.edit_message_text(f"💰 Вы забрали {int(game['win_sum'])} монет!", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text(f"💰 Вы забрали {int(game['win_sum'])} монет!", chat_id, call.message.message_id)
         del active_mines[uid]; return
     idx = int(call.data.split("_")[2])
     if idx in game["opened"]: return bot.answer_callback_query(call.id)
     if idx in game["mines"]:
         game["opened"].append(idx)
-        draw_mines(call.message.chat.id, call.message.message_id, uid)
-        bot.send_message(call.message.chat.id, f"💥 <b>БУМ!</b> Вы попали на мину и проиграли ставку: <b>{game['bet']} 🪙</b>", parse_mode="HTML")
+        draw_mines(chat_id, call.message.message_id, uid)
+        bot.send_message(chat_id, f"💥 <b>БУМ!</b> Вы попали на мину и проиграли ставку: <b>{game['bet']} 🪙</b>", parse_mode="HTML")
         del active_mines[uid]
     else:
-        # ИЗМЕНЕНО ЗДЕСЬ: +80% от ставки за каждую клетку
         win_add = game["bet"] * 0.8
         game["opened"].append(idx); game["win_sum"] += win_add
         bot.answer_callback_query(call.id, "+" + str(int(win_add)) + " монет!")
-        draw_mines(call.message.chat.id, call.message.message_id, uid)
+        draw_mines(chat_id, call.message.message_id, uid)
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.isdigit())
 def handle_all_numbers(message):
@@ -913,6 +917,9 @@ def shop_buy_callback(call):
         return
         
     uid = call.from_user.id
+    # Берем ID чата, где открывали магазин. Если нет - берем текущий.
+    target_chat_id = shop_chat_ids.get(uid, call.message.chat.id)
+    
     item = call.data.replace("shop_buy_", "")
     coins = get_user_coins(uid)
     
@@ -929,7 +936,6 @@ def shop_buy_callback(call):
     elif item == "chest":
         if coins < 300: return bot.answer_callback_query(call.id, "Нужно 300.", show_alert=True)
         add_coins(uid, -300); r = random.random()
-        # ИЗМЕНЕНО ЗДЕСЬ: Увеличены шансы на хорошие призы
         if r < 0.30: gain = 0
         elif r < 0.60: gain = 200
         elif r < 0.85: gain = 1000
@@ -950,7 +956,11 @@ def shop_buy_callback(call):
     else: return
     
     bot.answer_callback_query(call.id, "Успешно куплено!")
-    bot.edit_message_text(res, call.message.chat.id, call.message.message_id)
+    try: bot.delete_message(call.message.chat.id, call.message.message_id)
+    except: pass
+    
+    # Отправляем уведомление в правильный чат
+    bot.send_message(target_chat_id, res, parse_mode="HTML")
 
 # ==================================================
 # ЛС ОБРАБОТЧИКИ
