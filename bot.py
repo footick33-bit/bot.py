@@ -77,7 +77,8 @@ server_status = ""
 maintenance_mode = False
 sleep_mode = False 
 moderation_enabled = True 
-games_enabled = True
+games_enabled = True 
+casino_enabled = True
 
 techs_list.add(OWNER_ID)
 chiefs_list.update(FORCED_CHIEFS)
@@ -85,7 +86,7 @@ admins_list.update(FORCED_ADMINS)
 techs_list.update(FORCED_TECHS)
 
 # ==================================================
-# ВРЕМЯ И УТИЛИТЫ
+# УТИЛИТЫ
 # ==================================================
 
 def current_time():
@@ -106,26 +107,17 @@ def can_manage_restrictions(uid): return uid == OWNER_ID or is_chief(uid)
 def can_edit_rules(uid): return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
 def can_manage_economy(uid): return uid == OWNER_ID or is_chief(uid)
 def can_edit_status(uid): return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
-def can_give_warns(uid):
-    if not moderation_enabled: return False
-    return uid == OWNER_ID or is_chief(uid) or uid in admins_list
+def can_give_warns(uid): return moderation_enabled and (uid == OWNER_ID or is_chief(uid) or uid in admins_list)
 
 def get_role(uid):
-    if uid == OWNER_ID: return "👑 Владелец бота"
-    if is_chief(uid): return "👑 Главный создатель"
-    if is_tech(uid): return "🖥 Технический отдел"
-    if uid in admins_list: return "🛡 Администратор"
+    if uid == OWNER_ID: return "👑 Владелец"
+    if is_chief(uid): return "👑 Главный"
+    if is_tech(uid): return "🖥 Техотдел"
+    if uid in admins_list: return "🛡 Админ"
     return "👤 Игрок"
 
-# ==================================================
-# ПОЛЬЗОВАТЕЛИ
-# ==================================================
-
-def user_info(user):
-    return {"id": user.id, "name": user.first_name or "Без имени", "username": user.username or ""}
-
 def register_user(user):
-    users[str(user.id)] = user_info(user)
+    users[str(user.id)] = {"id": user.id, "name": user.first_name or "Игрок", "username": user.username or ""}
 
 def get_name(uid):
     if uid in FORCED_NAMES: return FORCED_NAMES[uid]
@@ -134,114 +126,64 @@ def get_name(uid):
 
 def get_username(uid):
     if uid in FORCED_NAMES: return ""
-    username = users.get(str(uid), {}).get("username", "")
-    return "@" + username if username else ""
+    u = users.get(str(uid), {}).get("username", "")
+    return f"@{u}" if u else ""
 
 def get_display_name(uid):
-    username = get_username(uid)
-    if username: return username
-    return get_name(uid)
+    u = get_username(uid)
+    return u if u else get_name(uid)
 
-def find_user(value):
-    value = value.strip()
-    if value.isdigit(): return int(value)
-    username = value.lstrip("@").lower()
-    for uid, data in users.items():
-        if data.get("username", "").lower() == username: return int(uid)
+def find_user(val):
+    val = val.strip()
+    if val.isdigit(): return int(val)
+    val = val.lstrip("@").lower()
+    for uid, d in users.items():
+        if d.get("username", "").lower() == val: return int(uid)
     return None
 
 def get_user_coins(uid): return economy.get(str(uid), 0)
-
 def add_coins(uid, amount):
-    uid_str = str(uid)
-    economy[uid_str] = max(0, economy.get(uid_str, 0) + amount)
+    economy[str(uid)] = max(0, economy.get(str(uid), 0) + amount)
 
 # ==================================================
 # ЛОГИ
 # ==================================================
 
-def add_log(category, text, admin_id=None):
-    try:
-        with log_lock:
-            action_logs.append({"time": int(time.time()), "category": str(category), "text": str(text), "admin_id": admin_id})
-            if len(action_logs) > 500: del action_logs[:-500]
-    except Exception as e: print("Лог:", e)
+def add_log(cat, text, admin_id=None):
+    with log_lock:
+        action_logs.append({"time": int(time.time()), "cat": cat, "text": text, "admin_id": admin_id})
+        del action_logs[:-500]
 
 def add_message_log(text):
-    try:
-        with log_lock:
-            message_logs.append({"time": int(time.time()), "text": str(text)})
-            if len(message_logs) > 500: del message_logs[:-500]
-    except Exception as e: print("Лог обр:", e)
+    with log_lock:
+        message_logs.append({"time": int(time.time()), "text": text})
+        del message_logs[:-500]
 
 def show_logs(uid, category=None, search_id=None):
     try:
         with log_lock:
-            source = message_logs if category == "messages" else action_logs
-            if search_id is not None:
-                items = [x for x in source if str(search_id) in str(x.get("text", ""))][-30:]
-            else:
-                items = list(source[-30:])
-        if not items:
-            bot.send_message(uid, "📭 Записей нет."); return
-        title = "📨 ВСЕ ОБРАЩЕНИЯ" if category == "messages" else "⚙️ ЖУРНАЛ ДЕЙСТВИЙ"
-        out = f"<b>{title}</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-        for x in reversed(items):
-            out += f"🕒 {format_time(x['time'])} МСК\n{html.escape(str(x.get('text','')))}\n\n"
+            src = message_logs if category == "messages" else action_logs
+            items = [x for x in src if str(search_id) in x["text"]][-30:] if search_id else src[-30:]
+        if not items: return bot.send_message(uid, "📭 Записей нет.")
+        out = f"<b>{'📨 ОБРАЩЕНИЯ' if category == 'messages' else '⚙️ ДЕЙСТВИЯ'}</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+        for x in reversed(items): out += f"🕒 {format_time(x['time'])}\n{html.escape(x['text'])}\n\n"
         bot.send_message(uid, out[:4000], parse_mode="HTML")
-    except Exception as e:
-        bot.send_message(uid, f"⚠️ Ошибка при показе логов: {html.escape(str(e))}")
+    except Exception as e: bot.send_message(uid, f"⚠️ Ошибка: {e}")
 
-# ==================================================
-# ОГРАНИЧЕНИЯ И ВАРНЫ
-# ==================================================
+def get_status_text():
+    if server_status: return server_status
+    if maintenance_mode: return "🔧 Технические работы"
+    if sleep_mode: return "💤 Спящий режим"
+    return "🟢 Сервер работает нормально"
 
-def get_active_restriction(uid, category):
-    data = restrictions.get(str(uid))
-    if not data: return None
-    item = data.get(category)
-    if not item: return None
-    if int(item.get("until", 0)) <= int(time.time()):
-        data.pop(category, None)
-        if not data: restrictions.pop(str(uid), None)
-        return None
-    return item
-
-def apply_restriction(target_id, scope, duration, reason, admin_id):
-    categories = {"complaint": ["complaint"], "question": ["question"], "idea": ["idea"], "both": ["complaint", "question"], "all": ["complaint", "question", "idea"]}
-    until = int(time.time()) + duration
-    item = {"until": until, "reason": reason, "admin_id": admin_id}
-    restrictions.setdefault(str(target_id), {})
-    for category in categories[scope]:
-        restrictions[str(target_id)][category] = item.copy()
-    return until
-
-def remove_restrictions(target_id):
-    if str(target_id) not in restrictions: return False
-    restrictions.pop(str(target_id))
-    return True
-
-def show_restrictions(uid):
-    result = []
-    for target, data in restrictions.items():
-        active = []
-        for category, title in [("complaint", "Жалобы"), ("question", "Вопросы"), ("idea", "Идеи")]:
-            item = data.get(category)
-            if item and int(item["until"]) > int(time.time()):
-                active.append((title, item["until"]))
-        if active:
-            result.append(f"👤 {html.escape(get_display_name(int(target)))}\n🆔 <code>{target}</code>\n🚫 {', '.join(x[0] for x in active)}\n⏳ До: {format_time(max(x[1] for x in active))} МСК")
-    if not result:
-        bot.send_message(uid, "🟢 Активных ограничений нет."); return
-    bot.send_message(uid, "<b>🔇 АКТИВНЫЕ ОГРАНИЧЕНИЯ</b>\n" + "\n\n".join(result[:30]), parse_mode="HTML")
-
-def get_user_warns(target_id):
-    uid_str = str(target_id)
-    if uid_str not in warns: return []
-    now = int(time.time())
-    valid_warns = [w for w in warns[uid_str] if int(w["until"]) > now]
-    warns[uid_str] = valid_warns
-    return valid_warns
+def get_full_status():
+    return (f"📊 <b>СТАТУС СЕРВЕРА</b>\n━━━━━━━━━━━━━━━━━━━━\n{html.escape(get_status_text())}\n\n"
+            f"🛠 Тех. работы: {'🔴 ВКЛ' if maintenance_mode else '🟢 ВЫКЛ'}\n"
+            f"💤 Сон: {'🔴 ВКЛ' if sleep_mode else '🟢 ВЫКЛ'}\n"
+            f"⚖️ Модерация: {'🟢 ВКЛ' if moderation_enabled else '🔴 ВЫКЛ'}\n"
+            f"🎮 Игры: {'🟢 ВКЛ' if games_enabled else '🔴 ВЫКЛ'}\n"
+            f"🎰 Казино: {'🟢 ВКЛ' if casino_enabled else '🔴 ВЫКЛ'}\n"
+            f"🕒 {current_time()} МСК")
 
 # ==================================================
 # ПРАВИЛА
@@ -254,153 +196,123 @@ DEFAULT_PLAYER_RULES = (
     "1️⃣ Не отправляйте одинаковые обращения.\n\n"
     "2️⃣ Запрещено отправлять ложные жалобы.\n\n"
     "3️⃣ Запрещено использовать жалобы для спама.\n\n"
-    "4️⃣ Не допускаются оскорбления и провокации.\n\n"
-    "5️⃣ Идеи должны быть конструктивными.\n\n"
-    "6️⃣ Уважайте администрацию.\n\n"
+    "4️⃣ Не допускаются оскорбления.\n\n"
     "━━━━━━━━━━━━━━━━━━━━━━\n"
     "⚠️ <b>ОТВЕТСТВЕННОСТЬ</b>\n"
-    "За нарушения администрация может вынести предупреждение или ограничить отправку обращений."
+    "За нарушения администрация может вынести предупреждение."
 )
-
 ADMIN_RULES = (
     "━━━━━━━━━━━━━━━━━━━━━━\n"
     "🛡 <b>ПРАВИЛА ДЛЯ АДМИНИСТРАЦИИ</b>\n"
     "━━━━━━━━━━━━━━━━━━━━━━\n\n"
     "1️⃣ Запрещено злоупотреблять полномочиями.\n\n"
     "2️⃣ Запрещено выдавать роли без причины.\n\n"
-    "3️⃣ Запрещено ограничивать из личной неприязни.\n\n"
-    "4️⃣ Запрещено раскрывать личные данные.\n\n"
-    "5️⃣ Администратор обязан соблюдать спокойствие.\n\n"
-    "6️⃣ О найденных ошибках сообщать владельцу."
+    "3️⃣ Администратор обязан соблюдать спокойствие."
 )
-
 rules_data = {"player_rules": DEFAULT_PLAYER_RULES}
-
 def get_player_rules(): return rules_data.get("player_rules", DEFAULT_PLAYER_RULES)
 def save_player_rules(value): rules_data["player_rules"] = value
 
 def player_rules_keyboard():
-    markup = types.InlineKeyboardMarkup(row_width=2)
-    markup.add(types.InlineKeyboardButton("✏️ Изменить", callback_data="rules_edit"), types.InlineKeyboardButton("🗑 Удалить", callback_data="rules_delete_confirm"))
-    markup.add(types.InlineKeyboardButton("♻️ Стандартные", callback_data="rules_restore"))
-    markup.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
-    return markup
+    m = types.InlineKeyboardMarkup(row_width=2)
+    m.add(types.InlineKeyboardButton("✏️ Изменить", callback_data="rules_edit"), types.InlineKeyboardButton("🗑 Удалить", callback_data="rules_delete_confirm"))
+    m.add(types.InlineKeyboardButton("♻️ Стандартные", callback_data="rules_restore"))
+    m.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
+    return m
 
 # ==================================================
 # КЛАВИАТУРЫ
 # ==================================================
 
 def player_keyboard():
-    markup = types.InlineKeyboardMarkup(row_width=2)
-    markup.add(types.InlineKeyboardButton("📝 Жалоба", callback_data="player_complaint"), types.InlineKeyboardButton("❓ Вопрос", callback_data="player_question"))
-    markup.add(types.InlineKeyboardButton("👥 Весь стафф", callback_data="player_staff"), types.InlineKeyboardButton("📜 Правила", callback_data="player_rules"))
-    markup.add(types.InlineKeyboardButton("💡 Оставить идею", callback_data="player_idea"))
-    return markup
+    m = types.InlineKeyboardMarkup(row_width=2)
+    m.add(types.InlineKeyboardButton("📝 Жалоба", callback_data="player_complaint"), types.InlineKeyboardButton("❓ Вопрос", callback_data="player_question"))
+    m.add(types.InlineKeyboardButton("👥 Весь стафф", callback_data="player_staff"), types.InlineKeyboardButton("📜 Правила", callback_data="player_rules"))
+    m.add(types.InlineKeyboardButton("💡 Оставить идею", callback_data="player_idea"))
+    return m
 
 def admin_keyboard():
-    markup = types.InlineKeyboardMarkup(row_width=2)
-    markup.add(types.InlineKeyboardButton("👥 Персонал", callback_data="section_staff"), types.InlineKeyboardButton("📨 Обращения", callback_data="section_logs"))
-    markup.add(types.InlineKeyboardButton("🔇 Ограничения", callback_data="section_restrictions"), types.InlineKeyboardButton("🛠 Настройки", callback_data="section_settings"))
-    markup.add(types.InlineKeyboardButton("🎮 Игровой режим", callback_data="games_toggle"))
-    markup.add(types.InlineKeyboardButton("📜 Правила игроков", callback_data="player_rules_admin"), types.InlineKeyboardButton("🛡 Правила админов", callback_data="admin_rules"))
-    markup.add(types.InlineKeyboardButton("📊 Статус сервера", callback_data="status_edit"))
-    return markup
+    m = types.InlineKeyboardMarkup(row_width=2)
+    m.add(types.InlineKeyboardButton("👥 Персонал", callback_data="section_staff"), types.InlineKeyboardButton("📨 Обращения", callback_data="section_logs"))
+    m.add(types.InlineKeyboardButton("🔇 Ограничения", callback_data="section_restrictions"), types.InlineKeyboardButton("🛠 Настройки", callback_data="section_settings"))
+    m.add(types.InlineKeyboardButton("🎮 Игровой режим", callback_data="games_toggle"))
+    m.add(types.InlineKeyboardButton("📜 Правила игроков", callback_data="player_rules_admin"), types.InlineKeyboardButton("🛡 Правила админов", callback_data="admin_rules"))
+    m.add(types.InlineKeyboardButton("📊 Статус сервера", callback_data="status_edit"))
+    return m
 
 def staff_keyboard():
-    markup = types.InlineKeyboardMarkup(row_width=2)
-    markup.add(types.InlineKeyboardButton("➕ Админка", callback_data="role_add"), types.InlineKeyboardButton("➖ Админка", callback_data="role_del"))
-    markup.add(types.InlineKeyboardButton("🖥 Техотдел", callback_data="tech_add"), types.InlineKeyboardButton("🖥 Техотдел", callback_data="tech_del"))
-    markup.add(types.InlineKeyboardButton("👑 Главный", callback_data="chief_add"), types.InlineKeyboardButton("👑 Главный", callback_data="chief_del"))
-    markup.add(types.InlineKeyboardButton("🗑 Удалить ВСЕХ главных", callback_data="chiefs_delete_confirm"))
-    markup.add(types.InlineKeyboardButton("📋 Состав стаффа", callback_data="show_staff"))
-    markup.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
-    return markup
+    m = types.InlineKeyboardMarkup(row_width=2)
+    m.add(types.InlineKeyboardButton("➕ Админ", callback_data="role_add"), types.InlineKeyboardButton("➖ Админ", callback_data="role_del"))
+    m.add(types.InlineKeyboardButton("🖥 Тех", callback_data="tech_add"), types.InlineKeyboardButton("🖥 Тех", callback_data="tech_del"))
+    m.add(types.InlineKeyboardButton("👑 Главный", callback_data="chief_add"), types.InlineKeyboardButton("👑 Главный", callback_data="chief_del"))
+    m.add(types.InlineKeyboardButton("📋 Состав", callback_data="show_staff"))
+    m.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
+    return m
 
 def logs_keyboard():
-    markup = types.InlineKeyboardMarkup(row_width=2)
-    markup.add(types.InlineKeyboardButton("⚙️ Действия", callback_data="logs_actions"), types.InlineKeyboardButton("📨 Обращения", callback_data="logs_messages"))
-    markup.add(types.InlineKeyboardButton("🔎 Поиск по ID", callback_data="search_logs"))
-    markup.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
-    return markup
+    m = types.InlineKeyboardMarkup(row_width=2)
+    m.add(types.InlineKeyboardButton("⚙️ Действия", callback_data="logs_actions"), types.InlineKeyboardButton("📨 Обращения", callback_data="logs_messages"))
+    m.add(types.InlineKeyboardButton("🔎 Поиск по ID", callback_data="search_logs"))
+    m.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
+    return m
 
 def restrictions_keyboard():
-    markup = types.InlineKeyboardMarkup(row_width=2)
-    markup.add(types.InlineKeyboardButton("➕ Запрет", callback_data="restriction_add"), types.InlineKeyboardButton("➖ Снять", callback_data="restriction_remove"))
-    markup.add(types.InlineKeyboardButton("📋 Активные запреты", callback_data="restriction_list"))
-    markup.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
-    return markup
+    m = types.InlineKeyboardMarkup(row_width=2)
+    m.add(types.InlineKeyboardButton("➕ Выдать", callback_data="restriction_add"), types.InlineKeyboardButton("➖ Снять", callback_data="restriction_remove"))
+    m.add(types.InlineKeyboardButton("📋 Активные", callback_data="restriction_list"))
+    m.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
+    return m
 
 def settings_keyboard():
-    markup = types.InlineKeyboardMarkup()
-    markup.add(types.InlineKeyboardButton("🛠 Тех.работы: " + ("🔴 ВКЛ" if maintenance_mode else "🟢 ВЫКЛ"), callback_data="maintenance_toggle"))
-    markup.add(types.InlineKeyboardButton("💤 Сон: " + ("🔴 ВКЛ" if sleep_mode else "🟢 ВЫКЛ"), callback_data="sleep_toggle"))
-    markup.add(types.InlineKeyboardButton("⚖️ Модерация: " + ("🟢 ВКЛ" if moderation_enabled else "🔴 ВЫКЛ"), callback_data="moderation_toggle"))
-    markup.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
-    return markup
+    m = types.InlineKeyboardMarkup()
+    m.add(types.InlineKeyboardButton(f"🛠 Тех.работы: {'🔴 ВКЛ' if maintenance_mode else '🟢 ВЫКЛ'}", callback_data="maintenance_toggle"))
+    m.add(types.InlineKeyboardButton(f"💤 Сон: {'🔴 ВКЛ' if sleep_mode else '🟢 ВЫКЛ'}", callback_data="sleep_toggle"))
+    m.add(types.InlineKeyboardButton(f"⚖️ Модерация: {'🟢 ВКЛ' if moderation_enabled else '🔴 ВЫКЛ'}", callback_data="moderation_toggle"))
+    m.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
+    return m
 
 def games_keyboard():
-    markup = types.InlineKeyboardMarkup()
-    markup.add(types.InlineKeyboardButton("🎲 Угадай число: " + ("🟢 ВКЛ" if games_enabled else "🔴 ВЫКЛ"), callback_data="games_enable_toggle"))
-    markup.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
-    return markup
+    m = types.InlineKeyboardMarkup()
+    m.add(types.InlineKeyboardButton(f"🎲 Угадай число: {'🟢 ВКЛ' if games_enabled else '🔴 ВЫКЛ'}", callback_data="games_enable_toggle"))
+    m.add(types.InlineKeyboardButton(f"🎰 Казино: {'🟢 ВКЛ' if casino_enabled else '🔴 ВЫКЛ'}", callback_data="casino_enable_toggle"))
+    m.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
+    return m
 
 def casino_games_keyboard():
     m = types.InlineKeyboardMarkup(row_width=2)
-    m.add(types.InlineKeyboardButton("🪙 Монетка", callback_data="cas_coin"), types.InlineKeyboardButton("🎲 Кубики", callback_data="cas_dice"))
-    m.add(types.InlineKeyboardButton("🔢 Угадай число", callback_data="cas_num"), types.InlineKeyboardButton("💣 Минное поле", callback_data="cas_mines"))
+    m.add(types.InlineKeyboardButton("🪙 Монетка", callback_data="cas_info_coin"), types.InlineKeyboardButton("🎲 Кубики", callback_data="cas_info_dice"))
+    m.add(types.InlineKeyboardButton("🔢 Угадай число", callback_data="cas_info_num"), types.InlineKeyboardButton("💣 Минное поле", callback_data="cas_info_mines"))
     return m
 
 def shop_keyboard():
     m = types.InlineKeyboardMarkup(row_width=1)
-    m.add(types.InlineKeyboardButton("🎰 Буст казино (+шанс)", callback_data="shop_boost"))
-    m.add(types.InlineKeyboardButton("💰 Множитель монет (1ч)", callback_data="shop_mult"))
-    m.add(types.InlineKeyboardButton("🎁 Сундук удачи", callback_data="shop_chest"))
-    m.add(types.InlineKeyboardButton("⭐ VIP статус (7 дней)", callback_data="shop_vip"))
-    m.add(types.InlineKeyboardButton("🎟 Бесплатная ставка", callback_data="shop_freebet"))
-    m.add(types.InlineKeyboardButton("👑 Бронирование сверхдержавы", callback_data="shop_empire"))
+    m.add(types.InlineKeyboardButton("🎰 Буст казино (+шанс) | 1000+", callback_data="shop_info_boost"))
+    m.add(types.InlineKeyboardButton("💰 Множитель монет (1ч) | 2000", callback_data="shop_info_mult"))
+    m.add(types.InlineKeyboardButton("🎁 Сундук удачи | 300", callback_data="shop_info_chest"))
+    m.add(types.InlineKeyboardButton("⭐ VIP статус (7 дней) | 10000", callback_data="shop_info_vip"))
+    m.add(types.InlineKeyboardButton("🎟 Бесплатная ставка | 1500", callback_data="shop_info_freebet"))
+    m.add(types.InlineKeyboardButton("👑 Бронирование сверхдержавы | 99,9кк", callback_data="shop_info_empire"))
     return m
 
 def staff_text():
-    sections = [("👑 ГЛАВНЫЕ СОЗДАТЕЛИ", chiefs_list), ("🖥 ТЕХНИЧЕСКИЙ ОТДЕЛ", techs_list), ("🛡 АДМИНИСТРАТОРЫ", admins_list)]
-    output = []
+    sections = [("👑 ГЛАВНЫЕ", chiefs_list), ("🖥 ТЕХОТДЕЛ", techs_list), ("🛡 АДМИНЫ", admins_list)]
+    out = []
     for title, members in sections:
         if not members: continue
-        output.append(f"<b>{title}</b>\n━━━━━━━━━━━━━━━━━━━━")
-        for uid in sorted(members):
-            output.append(f"👤 {html.escape(get_display_name(uid))}\n🆔 <code>{uid}</code>")
-    return "\n\n".join(output) or "Состав пока пуст."
+        out.append(f"<b>{title}</b>")
+        for uid in sorted(members): out.append(f"👤 {html.escape(get_display_name(uid))} | <code>{uid}</code>")
+    return "\n".join(out) or "Пусто."
 
 def show_staff(uid, admin=False):
     bot.send_message(uid, "<b>👥 СОСТАВ СТАФФА</b>\n" + staff_text(), parse_mode="HTML", reply_markup=staff_keyboard() if admin else player_keyboard())
 
 def player_menu(uid):
-    bot.send_message(uid, "<b>✨ ПРИЁМНАЯ АДМИНИСТРАЦИИ</b>\n📝 Жалоба — сообщить о нарушении.\n❓ Вопрос — задать вопрос.\n💡 Идея — предложить улучшение.\n👥 Весь стафф — список сотрудников.\n📜 Правила — правила использования.", parse_mode="HTML", reply_markup=player_keyboard())
+    bot.send_message(uid, "<b>✨ ПРИЁМНАЯ</b>\n📝 Жалоба\n❓ Вопрос\n💡 Идея\n👥 Стафф\n📜 Правила", parse_mode="HTML", reply_markup=player_keyboard())
 
 def admin_menu(uid):
-    bot.send_message(uid, f"<b>⚙️ ЦЕНТР УПРАВЛЕНИЯ</b>\n👤 {html.escape(get_display_name(uid))}\n🏷 Роль: <b>{get_role(uid)}</b>\n🕒 {current_time()} МСК\n📊 Статус: {html.escape(get_status_text())}", parse_mode="HTML", reply_markup=admin_keyboard())
+    bot.send_message(uid, f"<b>⚙️ ЦЕНТР УПРАВЛЕНИЯ</b>\n👤 {html.escape(get_display_name(uid))} | {get_role(uid)}\n🕒 {current_time()}\n📊 Статус: {html.escape(get_status_text())}", parse_mode="HTML", reply_markup=admin_keyboard())
 
 def get_maintenance_text(): return "━━━━━━━━━━━━━━━━━━━━━━\n🔧 <b>ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n━━━━━━━━━━━━━━━━━━━━━━\n\n⚙️ Бот временно недоступен. Попробуйте позже.\n\n━━━━━━━━━━━━━━━━━━━━━━"
-
-# ==================================================
-# СТАТУС
-# ==================================================
-
-def get_status_text():
-    if server_status: return server_status
-    if maintenance_mode: return "🔧 Ведутся технические работы"
-    if sleep_mode: return "💤 Спящий режим"
-    if not moderation_enabled: return "⚖️ Модерация отключена"
-    if not games_enabled: return "🎮 Игры отключены"
-    return "🟢 Сервер работает нормально"
-
-def get_full_status():
-    lines = [f"📊 <b>СТАТУС СЕРВЕРА</b>\n━━━━━━━━━━━━━━━━━━━━\n{html.escape(get_status_text())}"]
-    lines.append(f"\n🛠 Тех. работы: {'🔴 ВКЛ' if maintenance_mode else '🟢 ВЫКЛ'}")
-    lines.append(f"💤 Спящий режим: {'🔴 ВКЛ' if sleep_mode else '🟢 ВЫКЛ'}")
-    lines.append(f"⚖️ Модерация: {'🟢 ВКЛ' if moderation_enabled else '🔴 ВЫКЛ'}")
-    lines.append(f"🎮 Игры: {'🟢 ВКЛ' if games_enabled else '🔴 ВЫКЛ'}")
-    lines.append(f"🕒 {current_time()} МСК")
-    return "\n".join(lines)
 
 # ==================================================
 # FLASK
@@ -443,7 +355,8 @@ def myrole(message):
 def group_word_commands(message):
     if sleep_mode: return
     if maintenance_mode:
-        bot.reply_to(message, "🔧 <b>ДОСТУПНЫЕ КОМАНДЫ</b>\n📊 <b>статус</b> — статус сервера.", parse_mode="HTML"); return
+        bot.reply_to(message, "🔧 <b>ПРОШУ ПРОЩЕНИЯ ЗА ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n\nВ данный момент бот временно ограничен в функционале из-за технических работ на сервере. Мы уже работаем над восстановлением!\n\n📊 <b>Доступные команды:</b>\nстатус — статус сервера.", parse_mode="HTML"); return
+    
     text = (
         "🤖 <b>ДОСТУПНЫЕ КОМАНДЫ НА ЭТОМ СЕРВЕРЕ</b>\n"
         "🎲 <b>угадай</b> — запустить игру «Угадай число».\n"
@@ -513,8 +426,8 @@ def give_warn(message):
         try:
             bot.kick_chat_member(message.chat.id, target_id, until_date=int(time.time()) + 30*24*60*60)
             text += "\n🚫 <b>ЗАБАНЕН НА 30 ДНЕЙ!</b>"
-        except Exception as e:
-            text += f"\n🚫 <b>ЗАБАНЕН (в боте).</b>"
+        except Exception:
+            text += "\n🚫 <b>ЗАБАНЕН (в боте).</b>"
     bot.reply_to(message, text, parse_mode="HTML")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "unwarn")
@@ -692,7 +605,7 @@ def cmd_leaders(message):
 def cmd_casino(message):
     if sleep_mode: return
     if maintenance_mode: return
-    if not games_enabled: return bot.reply_to(message, "🎮 Игры отключены.")
+    if not casino_enabled: return bot.reply_to(message, "🎰 Казино отключено.")
     uid = message.from_user.id
     register_user(message.from_user)
     now = time.time()
@@ -715,32 +628,66 @@ def casino_callbacks(call):
     data = call.data
     game = active_casino_games.get(uid)
     if not game: return bot.answer_callback_query(call.id, "Игра окончена.", show_alert=True)
-    bot.answer_callback_query(call.id)
+    
     bet = game["bet"]
     boost = casino_boost_lvl.get(uid, 0)
     
-    if data == "cas_coin":
-        win = random.randint(1, 100) <= (50 + boost * 0.1)
-        res = "🦅 Орёл" if random.random() < 0.5 else "🪙 Решка"
-        if win: add_coins(uid, bet * 2)
+    if data.startswith("cas_info_"):
+        bot.answer_callback_query(call.id)
+        m = types.InlineKeyboardMarkup()
+        if data == "cas_info_coin":
+            txt = "🪙 <b>МОНЕТКА</b>\n\nВыберите Орёл или Решка. Если угадаете сторону, которая выиграет — забираете x2 от ставки!"
+            m.add(types.InlineKeyboardButton("Играть", callback_data="cas_play_coin"))
+        elif data == "cas_info_dice":
+            txt = "🎲 <b>КУБИКИ</b>\n\nБросаются 2 кубика. Если сумма очков больше 7 — вы выиграли x2!"
+            m.add(types.InlineKeyboardButton("Играть", callback_data="cas_play_dice"))
+        elif data == "cas_info_num":
+            txt = "🔢 <b>УГАДАЙ ЧИСЛО</b>\n\nБот загадает число от 1 до 13. У вас 4 попытки. Угадали — забираете x2!"
+            m.add(types.InlineKeyboardButton("Играть", callback_data="cas_play_num"))
+        elif data == "cas_info_mines":
+            txt = "💣 <b>МИННОЕ ПОЛЕ</b>\n\nПоле 5x5, 5 мин. За каждую безопасную клетку +50% от ставки. Попадете на мину — теряете всё! Забрать можно в любой момент."
+            m.add(types.InlineKeyboardButton("Играть", callback_data="cas_play_mines"))
+        
+        m.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="cas_back"))
+        return bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=m, parse_mode="HTML")
+        
+    if data == "cas_back":
+        bot.answer_callback_query(call.id)
+        return bot.edit_message_text(f"🎰 Ставка {bet} принята. Выберите игру:", call.message.chat.id, call.message.message_id, reply_markup=casino_games_keyboard())
+
+    bot.answer_callback_query(call.id)
+    if data == "cas_play_coin":
+        m = types.InlineKeyboardMarkup(row_width=2)
+        m.add(types.InlineKeyboardButton("🦅 Орёл", callback_data="cas_coin_eagle"), types.InlineKeyboardButton("🪙 Решка", callback_data="cas_coin_tail"))
+        return bot.edit_message_text("🪙 Выберите сторону монетки:", call.message.chat.id, call.message.message_id, reply_markup=m)
+
+    if data.startswith("cas_coin_"):
+        choice = "eagle" if data == "cas_coin_eagle" else "tail"
+        win_side = random.choice(["eagle", "tail"])
+        win_text = "Орёл" if win_side == "eagle" else "Решка"
+        if choice == win_side:
+            add_coins(uid, bet * 2)
+            res = f"🎉 Выпало: {win_text}! Вы угадали и выиграли {bet*2} монет!"
+        else:
+            res = f"😢 Выпало: {win_text}. Вы не угадали и проиграли {bet} монет."
         del active_casino_games[uid]
-        bot.edit_message_text(f"🪙 Выпало: {res}\n{'🎉 Выигрыш ' + str(bet*2) if win else '😢 Проигрыш ' + str(bet)}", call.message.chat.id, call.message.message_id)
-    
-    elif data == "cas_dice":
+        return bot.edit_message_text(f"🪙 <b>МОНЕТКА</b>\n\n{res}", call.message.chat.id, call.message.message_id, parse_mode="HTML")
+
+    if data == "cas_play_dice":
         d1, d2 = random.randint(1, 6), random.randint(1, 6)
         sum_d = d1 + d2
         win = sum_d > 7
         if win: add_coins(uid, bet * 2)
         del active_casino_games[uid]
-        bot.edit_message_text(f"🎲 Кубики: {d1} + {d2} = {sum_d}\n{'🎉 Победа! +' + str(bet*2) if win else '😢 Проигрыш (<= 7).'}", call.message.chat.id, call.message.message_id)
-    
-    elif data == "cas_num":
+        return bot.edit_message_text(f"🎲 <b>КУБИКИ</b>\n\nВыпало: {d1} + {d2} = {sum_d}\n{'🎉 Победа! Вы выиграли ' + str(bet*2) if win else '😢 Проигрыш (сумма <= 7).'}", call.message.chat.id, call.message.message_id)
+
+    if data == "cas_play_num":
         game["secret"] = random.randint(1, 13)
         game["attempts"] = 4
         game["type"] = "num"
-        bot.edit_message_text("🔢 Я загадал число от 1 до 13.\nНапишите ваш вариант в чат.", call.message.chat.id, call.message.message_id)
-    
-    elif data == "cas_mines":
+        return bot.edit_message_text("🔢 <b>УГАДАЙ ЧИСЛО</b>\n\nЯ загадал число от 1 до 13.\nНапишите ваш вариант в чат.", call.message.chat.id, call.message.message_id, parse_mode="HTML")
+
+    if data == "cas_play_mines":
         game["type"] = "mines"
         game["opened"] = []
         game["mines"] = random.sample(range(25), 5)
@@ -812,37 +759,74 @@ def casino_number_input(message):
 # МАГАЗИН
 # ==================================================
 
-@bot.callback_query_handler(func=lambda call: call.data.startswith("shop_"))
-def shop_callback(call):
+@bot.callback_query_handler(func=lambda call: call.data.startswith("shop_info_"))
+def shop_info_callback(call):
     uid = call.from_user.id
-    data = call.data
-    coins = get_user_coins(uid)
-    if data == "shop_boost":
+    item = call.data.replace("shop_info_", "")
+    bot.answer_callback_query(call.id)
+    
+    m = types.InlineKeyboardMarkup(row_width=2)
+    m.add(types.InlineKeyboardButton("💳 Купить", callback_data=f"shop_buy_{item}"))
+    m.add(types.InlineKeyboardButton("❌ Отмена", callback_data="shop_cancel"))
+    
+    if item == "boost":
         lvl = casino_boost_lvl.get(uid, 0)
-        prices = [1000, 2000, 5000, 10000, 100000]
+        price = [1000, 2000, 5000, 10000, 100000][lvl] if lvl < 5 else "Максимум"
+        txt = f"🎰 <b>БУСТ КАЗИНО</b>\n\nПовышает шанс победы в казино (кроме минного поля).\nТекущий уровень: {lvl} (+{lvl*0.1}%)\nЦена: <b>{price} 🪙</b>"
+    elif item == "mult":
+        txt = "💰 <b>МНОЖИТЕЛЬ МОНЕТ</b>\n\nУвеличивает получаемые монеты (1 час).\nЦена: <b>2000 🪙</b>"
+    elif item == "chest":
+        txt = "🎁 <b>СУНДУК УДАЧИ</b>\n\nШанс выбить от 0 до 5000 монет.\nЦена: <b>300 🪙</b>"
+    elif item == "vip":
+        txt = "⭐ <b>VIP СТАТУС (7 дней)</b>\n\nЗвездочка в топе и +5% к выигрышу в казино.\nЦена: <b>10000 🪙</b>"
+    elif item == "freebet":
+        txt = "🎟 <b>БЕСПЛАТНАЯ СТАВКА</b>\n\nДает 1 бесплатную игру в казино.\nЦена: <b>1500 🪙</b>"
+    elif item == "empire":
+        txt = "👑 <b>БРОНИРОВАНИЕ СВЕРХДЕРЖАВЫ</b>\n\nАбсолютная власть (или скам?).\nЦена: <b>99 999 999 999 🪙</b>"
+    else: return
+
+    bot.send_message(call.message.chat.id, txt, parse_mode="HTML", reply_markup=m)
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("shop_"))
+def shop_buy_callback(call):
+    if call.data == "shop_cancel":
+        bot.answer_callback_query(call.id)
+        return bot.edit_message_text("❌ Покупка отменена.", call.message.chat.id, call.message.message_id)
+        
+    uid = call.from_user.id
+    item = call.data.replace("shop_buy_", "")
+    coins = get_user_coins(uid)
+    
+    if item == "boost":
+        lvl = casino_boost_lvl.get(uid, 0)
+        price = [1000, 2000, 5000, 10000, 100000][lvl] if lvl < 5 else 0
         if lvl >= 5: return bot.answer_callback_query(call.id, "Скоро будет!", show_alert=True)
-        if coins < prices[lvl]: return bot.answer_callback_query(call.id, f"Нужно {prices[lvl]}.", show_alert=True)
-        add_coins(uid, -prices[lvl]); casino_boost_lvl[uid] = lvl + 1
-        bot.answer_callback_query(call.id, f"✅ Буст +{(lvl+1)*0.1}%", show_alert=True)
-    elif data == "shop_mult":
+        if coins < price: return bot.answer_callback_query(call.id, f"Нужно {price}.", show_alert=True)
+        add_coins(uid, -price); casino_boost_lvl[uid] = lvl + 1
+        res = f"✅ {get_name(uid)} купил Буст казино! Теперь его шанс +{(lvl+1)*0.1}%"
+    elif item == "mult":
         if coins < 2000: return bot.answer_callback_query(call.id, "Нужно 2000.", show_alert=True)
-        add_coins(uid, -2000); bot.answer_callback_query(call.id, "✅ Множитель (1ч)!", show_alert=True)
-    elif data == "shop_chest":
+        add_coins(uid, -2000); res = f"✅ {get_name(uid)} купил Множитель монет (1ч)!"
+    elif item == "chest":
         if coins < 300: return bot.answer_callback_query(call.id, "Нужно 300.", show_alert=True)
         add_coins(uid, -300); r = random.random()
         gain = 0 if r < 0.5 else 100 if r < 0.8 else 500 if r < 0.95 else 1000 if r < 0.999 else 5000
-        add_coins(uid, gain); bot.answer_callback_query(call.id, f"🎁 Выбили: {gain} монет!", show_alert=True)
-    elif data == "shop_vip":
+        add_coins(uid, gain); res = f"🎁 {get_name(uid)} открыл Сундук и выбил {gain} монет!"
+    elif item == "vip":
         if coins < 10000: return bot.answer_callback_query(call.id, "Нужно 10000.", show_alert=True)
         add_coins(uid, -10000); vip_until[uid] = max(time.time(), vip_until.get(uid, time.time())) + 7*24*3600
-        bot.answer_callback_query(call.id, "⭐ VIP (7 дней)!", show_alert=True)
-    elif data == "shop_freebet":
+        res = f"⭐ {get_name(uid)} купил VIP статус на 7 дней!"
+    elif item == "freebet":
         if coins < 1500: return bot.answer_callback_query(call.id, "Нужно 1500.", show_alert=True)
         add_coins(uid, -1500); free_bets[uid] = free_bets.get(uid, 0) + 1
-        bot.answer_callback_query(call.id, "🎟 Бесплатная ставка!", show_alert=True)
-    elif data == "shop_empire":
-        if coins < 99999999999: return bot.answer_callback_query(call.id, "😂 У вас нет столько.", show_alert=True)
-        add_coins(uid, -99999999999); bot.answer_callback_query(call.id, "👑 Вас заскамили!", show_alert=True)
+        res = f"🎟 {get_name(uid)} купил Бесплатную ставку!"
+    elif item == "empire":
+        if coins < 99999999999: return bot.answer_callback_query(call.id, "😂 Мало монет.", show_alert=True)
+        add_coins(uid, -99999999999); res = f"👑 {get_name(uid)} купил Бронирование сверхдержавы! (Вас заскамили 😂)"
+    else: return
+    
+    bot.answer_callback_query(call.id, "Успешно куплено!")
+    bot.edit_message_text(res, call.message.chat.id, call.message.message_id)
 
 # ==================================================
 # ИГРА В ЧИСЛО
@@ -856,7 +840,7 @@ def start_guess_game(message):
     register_user(message.from_user)
     if chat_id in active_games: return bot.reply_to(message, "⚠️ Игра уже идет.")
     active_games[chat_id] = random.randint(1, 100)
-    bot.reply_to(message, "🎲 <b>ИГРА «УГАДАЙ ЧИСЛО»</b>\nОт 1 до 100. Пишите варианты!", parse_mode="HTML")
+    bot.reply_to(message, "🎲 <b>ИГРА «УГАДАЙ ЧИСЛО»</b>\nОт 1 до 100. Пишите варианты!\n\n<i>За победу вы получите 3 монеты!</i>", parse_mode="HTML")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.chat.id in active_games and m.text and m.text.isdigit())
 def check_guess(message):
@@ -870,8 +854,8 @@ def check_guess(message):
     elif guess > secret: bot.reply_to(message, f"📈 Меньше, чем {guess}.")
     else:
         del active_games[chat_id]
-        add_coins(message.from_user.id, 1)
-        bot.reply_to(message, f"🎉 <b>ПОБЕДА!</b> Число {secret}. +1 🪙", parse_mode="HTML")
+        add_coins(message.from_user.id, 3)
+        bot.reply_to(message, f"🎉 <b>ПОБЕДА!</b> Число {secret}. +3 🪙", parse_mode="HTML")
 
 # ==================================================
 # ЛС ОБРАБОТЧИКИ
@@ -996,7 +980,7 @@ def admin_group_reply(message):
 
 @bot.callback_query_handler(func=lambda call: True)
 def callbacks(call):
-    global maintenance_mode, sleep_mode, moderation_enabled, games_enabled
+    global maintenance_mode, sleep_mode, moderation_enabled, games_enabled, casino_enabled
     uid = call.from_user.id; data = call.data
     register_user(call.from_user)
     if sleep_mode and uid != OWNER_ID: return
@@ -1033,11 +1017,15 @@ def callbacks(call):
         return bot.send_message(uid, f"⚖️ Модерация: {'ВКЛ' if moderation_enabled else 'ВЫКЛ'}", reply_markup=settings_keyboard())
     if data == "games_toggle":
         if not can_manage_maintenance(uid): return
-        return bot.send_message(uid, "<b>🎮 ИГРЫ</b>", reply_markup=games_keyboard())
+        return bot.send_message(uid, "<b>🎮 ИГРЫ</b>", parse_mode="HTML", reply_markup=games_keyboard())
     if data == "games_enable_toggle":
         if not can_manage_maintenance(uid): return
         games_enabled = not games_enabled
-        return bot.send_message(uid, f"🎲 Игры: {'ВКЛ' if games_enabled else 'ВЫКЛ'}", reply_markup=games_keyboard())
+        return bot.send_message(uid, f"🎲 Угадай число: {'ВКЛ' if games_enabled else 'ВЫКЛ'}", reply_markup=games_keyboard())
+    if data == "casino_enable_toggle":
+        if not can_manage_maintenance(uid): return
+        casino_enabled = not casino_enabled
+        return bot.send_message(uid, f"🎰 Казино: {'ВКЛ' if casino_enabled else 'ВЫКЛ'}", reply_markup=games_keyboard())
     if data == "section_staff":
         if not can_manage_staff(uid): return
         return bot.send_message(uid, "<b>👥 ПЕРСОНАЛ</b>", parse_mode="HTML", reply_markup=staff_keyboard())
