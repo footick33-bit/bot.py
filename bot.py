@@ -80,6 +80,30 @@ moderation_enabled = True
 games_enabled = True 
 casino_enabled = True
 
+# Правила по умолчанию
+DEFAULT_PLAYER_RULES = (
+    "━━━━━━━━━━━━━━━━━━━━━━\n"
+    "📜 <b>ПРАВИЛА ДЛЯ ИГРОКОВ</b>\n"
+    "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+    "1️⃣ Не отправляйте одинаковые обращения.\n\n"
+    "2️⃣ Запрещено отправлять ложные жалобы.\n\n"
+    "3️⃣ Запрещено использовать жалобы для спама.\n\n"
+    "4️⃣ Не допускаются оскорбления.\n\n"
+    "━━━━━━━━━━━━━━━━━━━━━━\n"
+    "⚠️ <b>ОТВЕТСТВЕННОСТЬ</b>\n"
+    "За нарушения администрация может вынести предупреждение."
+)
+ADMIN_RULES = (
+    "━━━━━━━━━━━━━━━━━━━━━━\n"
+    "🛡 <b>ПРАВИЛА ДЛЯ АДМИНИСТРАЦИИ</b>\n"
+    "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+    "1️⃣ Запрещено злоупотреблять полномочиями.\n\n"
+    "2️⃣ Запрещено выдавать роли без причины.\n\n"
+    "3️⃣ Администратор обязан соблюдать спокойствие."
+)
+
+rules_data = {"player_rules": DEFAULT_PLAYER_RULES}
+
 techs_list.add(OWNER_ID)
 chiefs_list.update(FORCED_CHIEFS)
 admins_list.update(FORCED_ADMINS)
@@ -146,7 +170,7 @@ def add_coins(uid, amount):
     economy[str(uid)] = max(0, economy.get(str(uid), 0) + amount)
 
 # ==================================================
-# ЛОГИ И СТАТУС
+# ЛОГИ И ОГРАНИЧЕНИЯ
 # ==================================================
 
 def add_log(cat, text, admin_id=None):
@@ -170,20 +194,52 @@ def show_logs(uid, category=None, search_id=None):
         bot.send_message(uid, out[:4000], parse_mode="HTML")
     except Exception as e: bot.send_message(uid, f"⚠️ Ошибка: {e}")
 
-def get_status_text():
-    if server_status: return server_status
-    if maintenance_mode: return "🔧 Технические работы"
-    if sleep_mode: return "💤 Спящий режим"
-    return "🟢 Сервер работает нормально"
+def get_active_restriction(uid, category):
+    data = restrictions.get(str(uid))
+    if not data: return None
+    item = data.get(category)
+    if not item: return None
+    if int(item.get("until", 0)) <= int(time.time()):
+        data.pop(category, None)
+        if not data: restrictions.pop(str(uid), None)
+        return None
+    return item
 
-def get_full_status():
-    return (f"📊 <b>СТАТУС СЕРВЕРА</b>\n━━━━━━━━━━━━━━━━━━━━\n{html.escape(get_status_text())}\n\n"
-            f"🛠 Тех. работы: {'🔴 ВКЛ' if maintenance_mode else '🟢 ВЫКЛ'}\n"
-            f"💤 Сон: {'🔴 ВКЛ' if sleep_mode else '🟢 ВЫКЛ'}\n"
-            f"⚖️ Модерация: {'🟢 ВКЛ' if moderation_enabled else '🔴 ВЫКЛ'}\n"
-            f"🎮 Игры: {'🟢 ВКЛ' if games_enabled else '🔴 ВЫКЛ'}\n"
-            f"🎰 Казино: {'🟢 ВКЛ' if casino_enabled else '🔴 ВЫКЛ'}\n"
-            f"🕒 {current_time()} МСК")
+def apply_restriction(target_id, scope, duration, reason, admin_id):
+    categories = {"complaint": ["complaint"], "question": ["question"], "idea": ["idea"], "both": ["complaint", "question"], "all": ["complaint", "question", "idea"]}
+    until = int(time.time()) + duration
+    item = {"until": until, "reason": reason, "admin_id": admin_id}
+    restrictions.setdefault(str(target_id), {})
+    for category in categories[scope]:
+        restrictions[str(target_id)][category] = item.copy()
+    return until
+
+def remove_restrictions(target_id):
+    if str(target_id) not in restrictions: return False
+    restrictions.pop(str(target_id))
+    return True
+
+def get_user_warns(target_id):
+    uid_str = str(target_id)
+    if uid_str not in warns: return []
+    now = int(time.time())
+    valid_warns = [w for w in warns[uid_str] if int(w["until"]) > now]
+    warns[uid_str] = valid_warns
+    return valid_warns
+
+# ==================================================
+# ПРАВИЛА
+# ==================================================
+
+def get_player_rules(): return rules_data.get("player_rules", DEFAULT_PLAYER_RULES)
+def save_player_rules(value): rules_data["player_rules"] = value
+
+def player_rules_keyboard():
+    m = types.InlineKeyboardMarkup(row_width=2)
+    m.add(types.InlineKeyboardButton("✏️ Изменить", callback_data="rules_edit"), types.InlineKeyboardButton("🗑 Удалить", callback_data="rules_delete_confirm"))
+    m.add(types.InlineKeyboardButton("♻️ Стандартные", callback_data="rules_restore"))
+    m.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
+    return m
 
 # ==================================================
 # КЛАВИАТУРЫ
@@ -271,6 +327,19 @@ def staff_text():
 def show_staff(uid, admin=False):
     bot.send_message(uid, "<b>👥 СОСТАВ СТАФФА</b>\n" + staff_text(), parse_mode="HTML", reply_markup=staff_keyboard() if admin else player_keyboard())
 
+def show_restrictions(uid):
+    result = []
+    for target, data in restrictions.items():
+        active = []
+        for category, title in [("complaint", "Жалобы"), ("question", "Вопросы"), ("idea", "Идеи")]:
+            item = data.get(category)
+            if item and int(item["until"]) > int(time.time()):
+                active.append((title, item["until"]))
+        if active:
+            result.append(f"👤 {html.escape(get_display_name(int(target)))}\n🆔 <code>{target}</code>\n🚫 {', '.join(x[0] for x in active)}\n⏳ До: {format_time(max(x[1] for x in active))} МСК")
+    if not result: bot.send_message(uid, "🟢 Активных ограничений нет.")
+    else: bot.send_message(uid, "<b>🔇 АКТИВНЫЕ ОГРАНИЧЕНИЯ</b>\n" + "\n\n".join(result[:30]), parse_mode="HTML")
+
 def player_menu(uid):
     bot.send_message(uid, "<b>✨ ПРИЁМНАЯ</b>\n📝 Жалоба\n❓ Вопрос\n💡 Идея\n👥 Стафф\n📜 Правила", parse_mode="HTML", reply_markup=player_keyboard())
 
@@ -289,7 +358,31 @@ def home(): return "Bot is running."
 def run_web(): app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
 
 # ==================================================
-# МОДЕРАЦИЯ И КОМАНДЫ В ЧАТЕ (СТРОГО СНАЧАЛА)
+# СТАРТ
+# ==================================================
+
+@bot.message_handler(commands=["start"])
+def start(message):
+    if message.chat.type != "private": return
+    uid = message.from_user.id
+    register_user(message.from_user)
+    if sleep_mode and not (uid == OWNER_ID or is_chief(uid) or is_tech(uid)): return
+    if maintenance_mode and not (uid == OWNER_ID or is_chief(uid) or is_tech(uid)):
+        bot.send_message(uid, get_maintenance_text(), parse_mode="HTML"); return
+    waiting_for_player_action.pop(uid, None)
+    waiting_for_admin_action.pop(uid, None)
+    if not has_full_access(uid): player_menu(uid)
+    else: admin_menu(uid)
+
+@bot.message_handler(commands=["myrole"])
+def myrole(message):
+    if sleep_mode: return
+    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id) and not is_tech(message.from_user.id): return
+    register_user(message.from_user)
+    bot.reply_to(message, f"🏷 Ваша роль: <b>{get_role(message.from_user.id)}</b>\n🆔 <code>{message.from_user.id}</code>", parse_mode="HTML")
+
+# ==================================================
+# ЧАТ КОМАНДЫ
 # ==================================================
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "команды")
@@ -333,6 +426,10 @@ def group_word_commands(message):
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "статус")
 def cmd_status_chat(message):
     bot.reply_to(message, get_full_status(), parse_mode="HTML")
+
+# ==================================================
+# МОДЕРАЦИЯ В ЧАТЕ
+# ==================================================
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and (m.text.lower() == "warn" or m.text.lower().startswith("warn ")))
 def give_warn(message):
