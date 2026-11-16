@@ -146,7 +146,7 @@ def add_coins(uid, amount):
     economy[str(uid)] = max(0, economy.get(str(uid), 0) + amount)
 
 # ==================================================
-# ЛОГИ
+# ЛОГИ И СТАТУС
 # ==================================================
 
 def add_log(cat, text, admin_id=None):
@@ -184,41 +184,6 @@ def get_full_status():
             f"🎮 Игры: {'🟢 ВКЛ' if games_enabled else '🔴 ВЫКЛ'}\n"
             f"🎰 Казино: {'🟢 ВКЛ' if casino_enabled else '🔴 ВЫКЛ'}\n"
             f"🕒 {current_time()} МСК")
-
-# ==================================================
-# ПРАВИЛА
-# ==================================================
-
-DEFAULT_PLAYER_RULES = (
-    "━━━━━━━━━━━━━━━━━━━━━━\n"
-    "📜 <b>ПРАВИЛА ДЛЯ ИГРОКОВ</b>\n"
-    "━━━━━━━━━━━━━━━━━━━━━━\n\n"
-    "1️⃣ Не отправляйте одинаковые обращения.\n\n"
-    "2️⃣ Запрещено отправлять ложные жалобы.\n\n"
-    "3️⃣ Запрещено использовать жалобы для спама.\n\n"
-    "4️⃣ Не допускаются оскорбления.\n\n"
-    "━━━━━━━━━━━━━━━━━━━━━━\n"
-    "⚠️ <b>ОТВЕТСТВЕННОСТЬ</b>\n"
-    "За нарушения администрация может вынести предупреждение."
-)
-ADMIN_RULES = (
-    "━━━━━━━━━━━━━━━━━━━━━━\n"
-    "🛡 <b>ПРАВИЛА ДЛЯ АДМИНИСТРАЦИИ</b>\n"
-    "━━━━━━━━━━━━━━━━━━━━━━\n\n"
-    "1️⃣ Запрещено злоупотреблять полномочиями.\n\n"
-    "2️⃣ Запрещено выдавать роли без причины.\n\n"
-    "3️⃣ Администратор обязан соблюдать спокойствие."
-)
-rules_data = {"player_rules": DEFAULT_PLAYER_RULES}
-def get_player_rules(): return rules_data.get("player_rules", DEFAULT_PLAYER_RULES)
-def save_player_rules(value): rules_data["player_rules"] = value
-
-def player_rules_keyboard():
-    m = types.InlineKeyboardMarkup(row_width=2)
-    m.add(types.InlineKeyboardButton("✏️ Изменить", callback_data="rules_edit"), types.InlineKeyboardButton("🗑 Удалить", callback_data="rules_delete_confirm"))
-    m.add(types.InlineKeyboardButton("♻️ Стандартные", callback_data="rules_restore"))
-    m.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
-    return m
 
 # ==================================================
 # КЛАВИАТУРЫ
@@ -324,31 +289,7 @@ def home(): return "Bot is running."
 def run_web(): app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
 
 # ==================================================
-# СТАРТ
-# ==================================================
-
-@bot.message_handler(commands=["start"])
-def start(message):
-    if message.chat.type != "private": return
-    uid = message.from_user.id
-    register_user(message.from_user)
-    if sleep_mode and not (uid == OWNER_ID or is_chief(uid) or is_tech(uid)): return
-    if maintenance_mode and not (uid == OWNER_ID or is_chief(uid) or is_tech(uid)):
-        bot.send_message(uid, get_maintenance_text(), parse_mode="HTML"); return
-    waiting_for_player_action.pop(uid, None)
-    waiting_for_admin_action.pop(uid, None)
-    if not has_full_access(uid): player_menu(uid)
-    else: admin_menu(uid)
-
-@bot.message_handler(commands=["myrole"])
-def myrole(message):
-    if sleep_mode: return
-    if maintenance_mode and message.from_user.id != OWNER_ID and not is_chief(message.from_user.id) and not is_tech(message.from_user.id): return
-    register_user(message.from_user)
-    bot.reply_to(message, f"🏷 Ваша роль: <b>{get_role(message.from_user.id)}</b>\n🆔 <code>{message.from_user.id}</code>", parse_mode="HTML")
-
-# ==================================================
-# ЧАТ КОМАНДЫ
+# МОДЕРАЦИЯ И КОМАНДЫ В ЧАТЕ (СТРОГО СНАЧАЛА)
 # ==================================================
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "команды")
@@ -362,7 +303,7 @@ def group_word_commands(message):
         "🎲 <b>угадай</b> — запустить игру «Угадай число» (награда 10 монет).\n"
         "🛒 <b>магазин</b> — купить бафы и бусты за монеты.\n"
         "🏆 <b>лидеры</b> — посмотреть топ игроков по монетам.\n"
-        "💰 <b>баланс</b> — узнать количество своих монет.\n"
+        "💰 <b>баланс</b> — узнать свои монеты и активные покупки.\n"
         "📊 <b>my warns</b> — показать ваши активные предупреждения.\n"
         "📊 <b>статус</b> — узнать текущий статус сервера.\n"
         "🎰 <b>казино [сумма]</b> — сыграть в казино на монеты.\n\n"
@@ -392,10 +333,6 @@ def group_word_commands(message):
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "статус")
 def cmd_status_chat(message):
     bot.reply_to(message, get_full_status(), parse_mode="HTML")
-
-# ==================================================
-# МОДЕРАЦИЯ В ЧАТЕ
-# ==================================================
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and (m.text.lower() == "warn" or m.text.lower().startswith("warn ")))
 def give_warn(message):
@@ -550,7 +487,7 @@ def unban_user(message):
     except: pass
 
 # ==================================================
-# ЭКОНОМИКА
+# ЭКОНОМИКА (БАЛАНС, МАГАЗИН, ЛИДЕРЫ)
 # ==================================================
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower().startswith("выдать"))
@@ -580,7 +517,26 @@ def cmd_balance(message):
     if sleep_mode or maintenance_mode: return
     uid = message.from_user.id
     register_user(message.from_user)
-    bot.reply_to(message, f"💰 <b>БАЛАНС</b>: {get_user_coins(uid)} 🪙", parse_mode="HTML")
+    
+    coins = get_user_coins(uid)
+    boost = casino_boost_lvl.get(uid, 0)
+    free = free_bets.get(uid, 0)
+    vip = vip_until.get(uid, 0)
+    
+    text = f"💰 <b>ВАШ ПРОФИЛЬ</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+    text += f"👤 Игрок: {html.escape(get_name(uid))}\n"
+    text += f"🪙 Монеты: <b>{coins}</b>\n"
+    text += f"🎰 Буст казино: <b>+{boost * 0.1}%</b> (уровень {boost})\n"
+    
+    if vip > time.time():
+        text += f"⭐ VIP статус: <b>Активен до {format_time(vip)}</b>\n"
+    else:
+        text += "⭐ VIP статус: <b>Нет</b>\n"
+        
+    if free > 0:
+        text += f"🎟 Бесплатные ставки: <b>{free} шт.</b>\n"
+        
+    bot.reply_to(message, text, parse_mode="HTML")
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() == "магазин")
 def cmd_shop(message):
@@ -598,6 +554,35 @@ def cmd_leaders(message):
         vip_star = "⭐ " if vip_until.get(int(uid_str), 0) > time.time() else ""
         text += f"{i}. {vip_star}{html.escape(get_display_name(int(uid_str)))} — <b>{coins} 🪙</b>\n"
     bot.reply_to(message, text, parse_mode="HTML")
+
+# ==================================================
+# ИГРА В ЧИСЛО (ОБЫЧНАЯ)
+# ==================================================
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["угадай", "число"])
+def start_guess_game(message):
+    if sleep_mode or maintenance_mode: return
+    if not games_enabled: return bot.reply_to(message, "🎮 Игры отключены.")
+    chat_id = message.chat.id
+    register_user(message.from_user)
+    if chat_id in active_games: return bot.reply_to(message, "⚠️ Игра уже идет.")
+    active_games[chat_id] = random.randint(1, 100)
+    bot.reply_to(message, "🎲 <b>ИГРА «УГАДАЙ ЧИСЛО»</b>\nОт 1 до 100. Пишите варианты!\n\n<i>За победу вы получите 10 монет!</i>", parse_mode="HTML")
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.chat.id in active_games and m.text and m.text.isdigit())
+def check_guess(message):
+    if sleep_mode or maintenance_mode: return
+    chat_id = message.chat.id
+    guess = int(message.text)
+    secret = active_games[chat_id]
+    register_user(message.from_user)
+    if guess < 1 or guess > 100: return
+    if guess < secret: bot.reply_to(message, f"📉 Больше, чем {guess}.")
+    elif guess > secret: bot.reply_to(message, f"📈 Меньше, чем {guess}.")
+    else:
+        del active_games[chat_id]
+        add_coins(message.from_user.id, 10)
+        bot.reply_to(message, f"🎉 <b>ПОБЕДА!</b> Число {secret}. +10 🪙", parse_mode="HTML")
 
 # ==================================================
 # КАЗИНО
@@ -729,8 +714,9 @@ def mine_callback(call):
     idx = int(call.data.split("_")[2])
     if idx in game["opened"]: return bot.answer_callback_query(call.id)
     if idx in game["mines"]:
-        game["opened"].append(idx); draw_mines(call.message.chat.id, call.message.message_id, uid)
-        bot.send_message(call.message.chat.id, f"💥 БУМ! Вы потеряли {game['bet']} монет.")
+        game["opened"].append(idx)
+        draw_mines(call.message.chat.id, call.message.message_id, uid)
+        bot.send_message(call.message.chat.id, f"💥 <b>БУМ!</b> Вы попали на мину и проиграли ставку: <b>{game['bet']} 🪙</b>", parse_mode="HTML")
         del active_mines[uid]
     else:
         game["opened"].append(idx); game["win_sum"] += game["bet"] * 0.5
@@ -758,7 +744,7 @@ def casino_number_input(message):
         bot.reply_to(message, f"📉 Число {hint}, чем {guess}. Осталось: {game['attempts']}")
 
 # ==================================================
-# МАГАЗИН
+# МАГАЗИН (ИНФО И ПОКУПКА)
 # ==================================================
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("shop_info_"))
@@ -793,7 +779,9 @@ def shop_info_callback(call):
 def shop_buy_callback(call):
     if call.data == "shop_cancel":
         bot.answer_callback_query(call.id)
-        return bot.edit_message_text("❌ Покупка отменена.", call.message.chat.id, call.message.message_id)
+        try: bot.delete_message(call.message.chat.id, call.message.message_id)
+        except: pass
+        return
         
     uid = call.from_user.id
     item = call.data.replace("shop_buy_", "")
@@ -829,35 +817,6 @@ def shop_buy_callback(call):
     
     bot.answer_callback_query(call.id, "Успешно куплено!")
     bot.edit_message_text(res, call.message.chat.id, call.message.message_id)
-
-# ==================================================
-# ИГРА В ЧИСЛО
-# ==================================================
-
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["угадай", "число"])
-def start_guess_game(message):
-    if sleep_mode or maintenance_mode: return
-    if not games_enabled: return bot.reply_to(message, "🎮 Игры отключены.")
-    chat_id = message.chat.id
-    register_user(message.from_user)
-    if chat_id in active_games: return bot.reply_to(message, "⚠️ Игра уже идет.")
-    active_games[chat_id] = random.randint(1, 100)
-    bot.reply_to(message, "🎲 <b>ИГРА «УГАДАЙ ЧИСЛО»</b>\nОт 1 до 100. Пишите варианты!\n\n<i>За победу вы получите 10 монет!</i>", parse_mode="HTML")
-
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.chat.id in active_games and m.text and m.text.isdigit())
-def check_guess(message):
-    if sleep_mode or maintenance_mode: return
-    chat_id = message.chat.id
-    guess = int(message.text)
-    secret = active_games[chat_id]
-    register_user(message.from_user)
-    if guess < 1 or guess > 100: return
-    if guess < secret: bot.reply_to(message, f"📉 Больше, чем {guess}.")
-    elif guess > secret: bot.reply_to(message, f"📈 Меньше, чем {guess}.")
-    else:
-        del active_games[chat_id]
-        add_coins(message.from_user.id, 10)
-        bot.reply_to(message, f"🎉 <b>ПОБЕДА!</b> Число {secret}. +10 🪙", parse_mode="HTML")
 
 # ==================================================
 # ЛС ОБРАБОТЧИКИ
