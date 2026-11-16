@@ -86,6 +86,43 @@ admins_list.update(FORCED_ADMINS)
 techs_list.update(FORCED_TECHS)
 
 # ==================================================
+# ВАРНЫ И ОГРАНИЧЕНИЯ
+# ==================================================
+
+def get_active_restriction(uid, category):
+    data = restrictions.get(str(uid))
+    if not data: return None
+    item = data.get(category)
+    if not item: return None
+    if int(item.get("until", 0)) <= int(time.time()):
+        data.pop(category, None)
+        if not data: restrictions.pop(str(uid), None)
+        return None
+    return item
+
+def apply_restriction(target_id, scope, duration, reason, admin_id):
+    categories = {"complaint": ["complaint"], "question": ["question"], "idea": ["idea"], "both": ["complaint", "question"], "all": ["complaint", "question", "idea"]}
+    until = int(time.time()) + duration
+    item = {"until": until, "reason": reason, "admin_id": admin_id}
+    restrictions.setdefault(str(target_id), {})
+    for category in categories.get(scope, ["all"]):
+        restrictions[str(target_id)][category] = item.copy()
+    return until
+
+def remove_restrictions(target_id):
+    if str(target_id) not in restrictions: return False
+    restrictions.pop(str(target_id))
+    return True
+
+def get_user_warns(target_id):
+    uid_str = str(target_id)
+    if uid_str not in warns: return []
+    now = int(time.time())
+    valid_warns = [w for w in warns[uid_str] if int(w["until"]) > now]
+    warns[uid_str] = valid_warns
+    return valid_warns
+
+# ==================================================
 # ПРАВИЛА
 # ==================================================
 
@@ -181,10 +218,6 @@ def get_user_coins(uid): return economy.get(str(uid), 0)
 def add_coins(uid, amount):
     economy[str(uid)] = max(0, economy.get(str(uid), 0) + amount)
 
-# ==================================================
-# ЛОГИ И ОГРАНИЧЕНИЯ
-# ==================================================
-
 def add_log(cat, text, admin_id=None):
     with log_lock:
         action_logs.append({"time": int(time.time()), "cat": cat, "text": text, "admin_id": admin_id})
@@ -205,39 +238,6 @@ def show_logs(uid, category=None, search_id=None):
         for x in reversed(items): out += f"🕒 {format_time(x['time'])}\n{html.escape(x['text'])}\n\n"
         bot.send_message(uid, out[:4000], parse_mode="HTML")
     except Exception as e: bot.send_message(uid, f"⚠️ Ошибка: {e}")
-
-def get_active_restriction(uid, category):
-    data = restrictions.get(str(uid))
-    if not data: return None
-    item = data.get(category)
-    if not item: return None
-    if int(item.get("until", 0)) <= int(time.time()):
-        data.pop(category, None)
-        if not data: restrictions.pop(str(uid), None)
-        return None
-    return item
-
-def apply_restriction(target_id, scope, duration, reason, admin_id):
-    categories = {"complaint": ["complaint"], "question": ["question"], "idea": ["idea"], "both": ["complaint", "question"], "all": ["complaint", "question", "idea"]}
-    until = int(time.time()) + duration
-    item = {"until": until, "reason": reason, "admin_id": admin_id}
-    restrictions.setdefault(str(target_id), {})
-    for category in categories[scope]:
-        restrictions[str(target_id)][category] = item.copy()
-    return until
-
-def remove_restrictions(target_id):
-    if str(target_id) not in restrictions: return False
-    restrictions.pop(str(target_id))
-    return True
-
-def get_user_warns(target_id):
-    uid_str = str(target_id)
-    if uid_str not in warns: return []
-    now = int(time.time())
-    valid_warns = [w for w in warns[uid_str] if int(w["until"]) > now]
-    warns[uid_str] = valid_warns
-    return valid_warns
 
 def show_restrictions(uid):
     result = []
@@ -687,35 +687,6 @@ def cmd_leaders(message):
     bot.reply_to(message, text, parse_mode="HTML")
 
 # ==================================================
-# ИГРА В ЧИСЛО (ОБЫЧНАЯ)
-# ==================================================
-
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["угадай", "число"])
-def start_guess_game(message):
-    if sleep_mode or maintenance_mode: return
-    if not games_enabled: return bot.reply_to(message, "🎮 Игры отключены.")
-    chat_id = message.chat.id
-    register_user(message.from_user)
-    if chat_id in active_games: return bot.reply_to(message, "⚠️ Игра уже идет.")
-    active_games[chat_id] = random.randint(1, 100)
-    bot.reply_to(message, "🎲 <b>ИГРА «УГАДАЙ ЧИСЛО»</b>\nОт 1 до 100. Пишите варианты!\n\n<i>За победу вы получите 10 монет!</i>", parse_mode="HTML")
-
-@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.chat.id in active_games and m.text and m.text.isdigit())
-def check_guess(message):
-    if sleep_mode or maintenance_mode: return
-    chat_id = message.chat.id
-    guess = int(message.text)
-    secret = active_games[chat_id]
-    register_user(message.from_user)
-    if guess < 1 or guess > 100: return
-    if guess < secret: bot.reply_to(message, f"📉 Больше, чем {guess}.")
-    elif guess > secret: bot.reply_to(message, f"📈 Меньше, чем {guess}.")
-    else:
-        del active_games[chat_id]
-        add_coins(message.from_user.id, 10)
-        bot.reply_to(message, f"🎉 <b>ПОБЕДА!</b> Число {secret}. +10 🪙", parse_mode="HTML")
-
-# ==================================================
 # КАЗИНО
 # ==================================================
 
@@ -763,7 +734,7 @@ def casino_callbacks(call):
             txt = "🔢 <b>УГАДАЙ ЧИСЛО</b>\n\nБот загадает число от 1 до 22. У вас 5 попыток. Угадали — забираете x2!"
             m.add(types.InlineKeyboardButton("Играть", callback_data="cas_play_num"))
         elif data == "cas_info_mines":
-            txt = "💣 <b>МИННОЕ ПОЛЕ</b>\n\nПоле 5x5, 5 мин. За каждую безопасную клетку +50% от ставки. Попадете на мину — теряете всё! Забрать можно в любой момент."
+            txt = "💣 <b>МИННОЕ ПОЛЕ</b>\n\nПоле 5x5, 5 мин. За каждую безопасную клетку +80% от ставки. Попадете на мину — теряете всё! Забрать можно в любой момент."
             m.add(types.InlineKeyboardButton("Играть", callback_data="cas_play_mines"))
         
         m.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="cas_back"))
@@ -850,30 +821,56 @@ def mine_callback(call):
         bot.send_message(call.message.chat.id, f"💥 <b>БУМ!</b> Вы попали на мину и проиграли ставку: <b>{game['bet']} 🪙</b>", parse_mode="HTML")
         del active_mines[uid]
     else:
-        game["opened"].append(idx); game["win_sum"] += game["bet"] * 0.5
-        bot.answer_callback_query(call.id, "+" + str(int(game["bet"]*0.5)) + " монет!")
+        # ИЗМЕНЕНО ЗДЕСЬ: +80% от ставки за каждую клетку
+        win_add = game["bet"] * 0.8
+        game["opened"].append(idx); game["win_sum"] += win_add
+        bot.answer_callback_query(call.id, "+" + str(int(win_add)) + " монет!")
         draw_mines(call.message.chat.id, call.message.message_id, uid)
 
 @bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.isdigit())
-def casino_number_input(message):
+def handle_all_numbers(message):
     uid = message.from_user.id
-    game = active_casino_games.get(uid)
-    if not game or game.get("type") != "num": return
     guess = int(message.text)
-    if guess < 1 or guess > 22: return bot.reply_to(message, "❌ От 1 до 22.")
-    game["attempts"] -= 1
-    secret = game["secret"]; bet = game["bet"]
     
-    if guess == secret:
-        add_coins(uid, bet * 2)
-        bot.reply_to(message, f"🎉 Угадали! {secret}. +{bet*2} монет.")
-        del active_casino_games[uid]
-    elif game["attempts"] <= 0:
-        bot.reply_to(message, f"😢 Попытки кончились. Было {secret}.")
-        del active_casino_games[uid]
-    else:
-        hint = "больше" if secret > guess else "меньше"
-        bot.reply_to(message, f"📉 Число {hint}, чем {guess}. Осталось попыток: {game['attempts']}")
+    game = active_casino_games.get(uid)
+    if game and game.get("type") == "num":
+        if guess < 1 or guess > 22: return bot.reply_to(message, "❌ От 1 до 22.")
+        game["attempts"] -= 1
+        secret = game["secret"]; bet = game["bet"]
+        
+        if guess == secret:
+            add_coins(uid, bet * 2)
+            bot.reply_to(message, f"🎉 Угадали! {secret}. +{bet*2} монет.")
+            del active_casino_games[uid]
+        elif game["attempts"] <= 0:
+            bot.reply_to(message, f"😢 Попытки кончились. Было {secret}.")
+            del active_casino_games[uid]
+        else:
+            hint = "больше" if secret > guess else "меньше"
+            bot.reply_to(message, f"📉 Число {hint}, чем {guess}. Осталось: {game['attempts']}")
+        return
+        
+    chat_id = message.chat.id
+    if chat_id in active_games:
+        secret = active_games[chat_id]
+        register_user(message.from_user)
+        if guess < 1 or guess > 100: return
+        if guess < secret: bot.reply_to(message, f"📉 Больше, чем {guess}.")
+        elif guess > secret: bot.reply_to(message, f"📈 Меньше, чем {guess}.")
+        else:
+            del active_games[chat_id]
+            add_coins(message.from_user.id, 10)
+            bot.reply_to(message, f"🎉 <b>ПОБЕДА!</b> Число {secret}. +10 🪙", parse_mode="HTML")
+
+@bot.message_handler(func=lambda m: m.chat.type in ["group", "supergroup"] and m.text and m.text.lower() in ["угадай", "число"])
+def start_guess_game(message):
+    if sleep_mode or maintenance_mode: return
+    if not games_enabled: return bot.reply_to(message, "🎮 Игры отключены.")
+    chat_id = message.chat.id
+    register_user(message.from_user)
+    if chat_id in active_games: return bot.reply_to(message, "⚠️ Игра уже идет.")
+    active_games[chat_id] = random.randint(1, 100)
+    bot.reply_to(message, "🎲 <b>ИГРА «УГАДАЙ ЧИСЛО»</b>\nОт 1 до 100. Пишите варианты!\n\n<i>За победу вы получите 10 монет!</i>", parse_mode="HTML")
 
 # ==================================================
 # МАГАЗИН (ИНФО И ПОКУПКА)
@@ -896,7 +893,7 @@ def shop_info_callback(call):
     elif item == "mult":
         txt = "💰 <b>МНОЖИТЕЛЬ МОНЕТ</b>\n\nУвеличивает получаемые монеты (1 час).\nЦена: <b>2000 🪙</b>"
     elif item == "chest":
-        txt = "🎁 <b>СУНДУК УДАЧИ</b>\n\nШанс выбить от 0 до 5000 монет.\nЦена: <b>300 🪙</b>"
+        txt = "🎁 <b>СУНДУК УДАЧИ</b>\n\nШанс выбить хороший приз увеличен!\nЦена: <b>300 🪙</b>"
     elif item == "vip":
         txt = "⭐ <b>VIP СТАТУС (7 дней)</b>\n\nЗвездочка в топе и +5% к выигрышу в казино.\nЦена: <b>10000 🪙</b>"
     elif item == "freebet":
@@ -932,7 +929,12 @@ def shop_buy_callback(call):
     elif item == "chest":
         if coins < 300: return bot.answer_callback_query(call.id, "Нужно 300.", show_alert=True)
         add_coins(uid, -300); r = random.random()
-        gain = 0 if r < 0.5 else 100 if r < 0.8 else 500 if r < 0.95 else 1000 if r < 0.999 else 5000
+        # ИЗМЕНЕНО ЗДЕСЬ: Увеличены шансы на хорошие призы
+        if r < 0.30: gain = 0
+        elif r < 0.60: gain = 200
+        elif r < 0.85: gain = 1000
+        elif r < 0.97: gain = 3000
+        else: gain = 10000
         add_coins(uid, gain); res = f"🎁 {get_name(uid)} открыл Сундук и выбил {gain} монет!"
     elif item == "vip":
         if coins < 10000: return bot.answer_callback_query(call.id, "Нужно 10000.", show_alert=True)
