@@ -6,7 +6,7 @@ import random
 import json
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
-from threading import Thread, Lock
+from threading import Thread, RLock, Lock
 import telebot
 from telebot import types
 from flask import Flask
@@ -20,6 +20,8 @@ from flask import Flask
 ==================================================
 
 TOKEN = os.getenv("BOT_TOKEN")
+if not TOKEN:
+raise RuntimeError("BOT_TOKEN не задан в переменных окружения Render.")
 OWNER_ID = 5267430956
 ADMIN_CHAT_ID = -1004362249784
 COMPLAINTS_TOPIC_ID = 936
@@ -37,7 +39,7 @@ PLAYER_COOLDOWN = 60
 CASINO_COOLDOWN = 10
 bot = telebot.TeleBot(TOKEN) if TOKEN else None
 app = Flask(name)
-data_lock = Lock()
+data_lock = RLock()
 log_lock = Lock()
 last_player_submission = {}
 last_casino_action = {}
@@ -442,9 +444,11 @@ text=f"⚠️ ПРЕДУПРЕЖДЕНИЕ\n👤 {html.escape(target.first_name 
 if count==3:
 try:
 bot.ban_chat_member(message.chat.id,target.id,until_date=now+3086400)
-text+="\n🚫 Забанен на 30 дней за 3 варна."
-except Exception as e: text+=f"\n⚠️ Не удалось забанить: {html.escape(str(e)[:150])}"
+warns.pop(str(target.id), None)  # сброс только после успешного бана
+text+="\n🚫 Забанен на 30 дней за 3 варна.\n♻️ Варны сброшены."
 apply_restriction(target.id,"all",30*86400,"3 предупреждения",message.from_user.id)
+except Exception as e:
+text+=f"\n⚠️ Не удалось забанить: {html.escape(str(e)[:150])}\nВарны сохранены."
 save_data(); bot.reply_to(message,text,parse_mode="HTML")
 @bot.message_handler(func=lambda m:m.chat.type in ("group","supergroup") and m.text and m.text.lower().strip()=="unwarn")
 def remove_warn(message):
@@ -645,7 +649,7 @@ infos={
 "dice":"🎲 Два кубика. Сумма выше 7 — выигрыш x2.",
 "num":"🔢 Число 1–30. 6 попыток, угадали — x2.",
 "roulette":"🔫 Рулетка. Выберите патроны; чем больше, тем рискованнее.",
-"mines":"💣 5 мин на поле 5×5. Безопасная клетка добавляет 80% ставки; можно забрать."
+"mines":"💣 Минное поле 5×5. Безопасная клетка добавляет 80% ставки; можно забрать. Буст уменьшает число мин (до 3)."
 }
 key=data[8:]
 k=types.InlineKeyboardMarkup()
@@ -694,7 +698,7 @@ won=win_payout(uid,bet,mult); res=f"Щелчок! Вы выиграли {won} м
 else: res="💥 Выстрел! Ставка проиграна."
 return casino_finish(call,uid,"🔫 РУЛЕТКА\n\n"+res)
 if data=="cas_play_mines":
-game["type"]="mines"; game["opened"]=[]; game["mines"]=random.sample(range(25),5); game["win_sum"]=0
+game["type"]="mines"; game["opened"]=[]; mine_count=max(3,5-min(casino_boost_lvl.get(uid,0)//2,2)); game["mines"]=random.sample(range(25),mine_count); game["win_sum"]=0
 active_mines[uid]=game; active_casino_games.pop(uid,None); draw_mines(call.message.chat.id,call.message.message_id,uid)
 def draw_mines(chat_id,msg_id,uid):
 game=active_mines.get(uid)
@@ -804,8 +808,7 @@ if test_mode(chat):return bot.answer_callback_query(call.id,"Тестовый р
 coins=get_user_coins(uid); res=""
 if item=="boost":
 lvl=casino_boost_lvl.get(uid,0)
-prices=[1000,2000
-,5000,10000,100000]
+prices=[1000,2000,5000,10000,100000]
 if lvl>=5:return bot.answer_callback_query(call.id,"Максимальный уровень!",show_alert=True)
 price=prices[lvl]
 if coins<price:return bot.answer_callback_query(call.id,f"Нужно {price} монет.",show_alert=True)
@@ -945,9 +948,11 @@ waiting_for_player_action.pop(uid,None);bot.send_message(uid,"✅ Передан
 def admin_group_reply(message):
 if sleep_mode or not message.reply_to_message or not has_full_access(message.from_user.id):return
 original=message.reply_to_message.text or message.reply_to_message.caption or ""
-# Поддержка прежнего футера с ID в , а также ID: формат.
+# Отвечать нужно на отдельный футер обращения (там указан ID игрока).
+# Поддерживаем ID как с HTML code, так и без него.
 match=re.search(r"(?:🆔\s*|ID:\s*)(?:)?(\d+)",original)
-if not match:return
+if not match:
+return bot.reply_to(message,"ℹ️ Ответьте именно на сообщение-футер обращения, где указан ID игрока.")
 target=int(match.group(1))
 try:
 bot.copy_message(target,message.chat.id,message.message_id)
