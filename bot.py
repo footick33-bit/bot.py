@@ -33,6 +33,13 @@ FORCED_NAMES = {
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 PLAYER_COOLDOWN = 60
 CASINO_COOLDOWN = 10
+GUESS_TIME = 60
+GUESS_PENALTY = 10
+DEBT_HOURS = 12
+DEBT_MULT = 50
+DEBT_MAX = 3000
+DEBT_MIN = 50
+DEBT_COOLDOWN = 24 * 3600
 
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
@@ -46,11 +53,15 @@ admins_list, chiefs_list, techs_list = set(), set(), set()
 users, restrictions, warns, economy = {}, {}, {}, {}
 casino_boost_lvl, vip_until, free_bets = {}, {}, {}
 coin_multiplier_until = {}
-active_casino_games, active_mines, active_roulette = {}, {}, {}
+debts = {}
+debt_cooldowns = {}
+active_casino_games, active_mines = {}, {}
+active_roulette = {}
+active_games = {}
 shop_chat_ids = {}
 
 waiting_for_admin_action, waiting_for_player_action = {}, {}
-pending_restrictions, active_games, test_mode_chats = {}, {}, set()
+pending_restrictions, test_mode_chats = {}, set()
 action_logs, message_logs = [], []
 
 server_status = ""
@@ -63,6 +74,41 @@ admins_list.update(FORCED_ADMINS)
 techs_list.update(FORCED_TECHS)
 
 # ==================================================
+# ФРАЗЫ
+# ==================================================
+MAINTENANCE_PHRASES = [
+    "🔧 Сервер ушёл в мастерскую — скоро вернётся, shiny как новый!",
+    "🛠 Чиним шестерёнки, смазываем болтики — тех.работы идут полным ходом.",
+    "⚙️ Внутри что-то шуршит? Мы уже разбираемся — тех.перерыв.",
+    "🧰 Бригада инженеров на объекте. Вернёмся с новыми силами.",
+    "🚧 На этом участке идут ремонтные работы. Держитесь рядом.",
+]
+SLEEP_PHRASES = [
+    "💤 Бот ушёл в спящий режим. Разбудим по первому требованию владельца.",
+    "😴 Тихо-тихо… сервер дремлет. Скоро проснётся.",
+    "🌙 Ночная смена. До утра бот спит.",
+]
+DENY_PHRASES = [
+    "🚫 У вас нет доступа к этой команде.\n🔐 <b>Доступно только:</b> {who}",
+    "⛔ Не хватает прав. Эта функция под замком.\n🔑 <b>Ключик есть только у:</b> {who}",
+    "🙅 Упс, вам сюда нельзя.\n👥 <b>Доступно только:</b> {who}",
+]
+
+def pick(lst):
+    return random.choice(lst)
+
+def who_can_text(*roles):
+    parts = []
+    if "owner" in roles: parts.append("👑 Владелец")
+    if "chief" in roles: parts.append("👑 Главный")
+    if "tech" in roles: parts.append("🖥 Техотдел")
+    if "admin" in roles: parts.append("🛡 Админ")
+    return ", ".join(parts) if parts else "администрация"
+
+def deny_text(*roles):
+    return pick(DENY_PHRASES).format(who=who_can_text(*roles))
+
+# ==================================================
 # СОХРАНЕНИЕ
 # ==================================================
 def save_data():
@@ -71,7 +117,8 @@ def save_data():
             "admins": list(admins_list), "chiefs": list(chiefs_list), "techs": list(techs_list),
             "users": users, "restrictions": restrictions, "warns": warns, "economy": economy,
             "boost": casino_boost_lvl, "vip": vip_until, "free_bets": free_bets,
-            "mult": coin_multiplier_until, "rules": rules_data,
+            "mult": coin_multiplier_until, "debts": debts,
+            "debt_cooldowns": debt_cooldowns, "rules": rules_data,
             "status": server_status, "maintenance": maintenance_mode, "sleep": sleep_mode,
             "moderation": moderation_enabled, "games": games_enabled, "casino": casino_enabled,
             "test_chats": list(test_mode_chats),
@@ -108,6 +155,8 @@ def load_data():
         vip_until.update({int(k): float(v) for k, v in d.get("vip", {}).items()})
         free_bets.update({int(k): int(v) for k, v in d.get("free_bets", {}).items()})
         coin_multiplier_until.update({int(k): float(v) for k, v in d.get("mult", {}).items()})
+        debts.update(d.get("debts", {}))
+        debt_cooldowns.update({str(k): float(v) for k, v in d.get("debt_cooldowns", {}).items()})
         rules_data.update(d.get("rules", {}))
         server_status = d.get("status", "")
         maintenance_mode = bool(d.get("maintenance", False))
@@ -123,7 +172,7 @@ def load_data():
 
 
 # ==================================================
-# ВАРНЫ, ОГРАНИЧЕНИЯ, ПРАВИЛА
+# ОГРАНИЧЕНИЯ / ВАРНЫ / ПРАВИЛА
 # ==================================================
 def get_active_restriction(uid, category):
     data = restrictions.get(str(uid), {})
@@ -195,7 +244,9 @@ ADMIN_RULES = (
     "━━━━━━━━━━━━━━━━━━━━━━\n🛡 ПРАВИЛА ДЛЯ АДМИНИСТРАЦИИ\n━━━━━━━━━━━━━━━━━━━━━━\n\n"
     "1️⃣ Запрещено злоупотреблять полномочиями.\n\n"
     "2️⃣ Запрещено выдавать роли без причины.\n\n"
-    "3️⃣ Администратор обязан соблюдать спокойствие."
+    "3️⃣ Администратор обязан соблюдать спокойствие.\n\n"
+    "4️⃣ Отвечать игрокам вежливо и по делу.\n\n"
+    "5️⃣ Не разглашать внутренние логи."
 )
 rules_data = {"player_rules": DEFAULT_PLAYER_RULES}
 
@@ -229,7 +280,7 @@ def is_tech(uid): return uid in techs_list
 def has_full_access(uid): return uid == OWNER_ID or uid in admins_list or uid in chiefs_list or uid in techs_list
 def can_manage_staff(uid): return uid == OWNER_ID or is_chief(uid)
 def can_manage_maintenance(uid): return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
-def can_manage_restrictions(uid): return uid == OWNER_ID or is_chief(uid)
+def can_manage_restrictions(uid): return uid == OWNER_ID or is_chief(uid) or uid in admins_list
 def can_edit_rules(uid): return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
 def can_manage_economy(uid): return uid == OWNER_ID or is_chief(uid)
 def can_edit_status(uid): return uid == OWNER_ID or is_chief(uid) or is_tech(uid)
@@ -269,7 +320,9 @@ def get_username(uid):
     return "@" + u if u else ""
 
 
-def get_display_name(uid): return get_username(uid) or get_name(uid)
+def get_display_name(uid):
+    uname = get_username(uid)
+    return uname if uname else get_name(uid)
 
 
 def find_user(val):
@@ -287,7 +340,7 @@ def get_user_coins(uid): return int(economy.get(str(uid), 0))
 
 
 def add_coins(uid, amount):
-    economy[str(uid)] = max(0, get_user_coins(uid) + int(amount))
+    economy[str(uid)] = get_user_coins(uid) + int(amount)
     save_data()
 
 
@@ -326,9 +379,11 @@ def show_restrictions(uid):
             if item and int(item["until"]) > int(time.time()):
                 active.append((title, item["until"]))
         if active:
+            name = get_display_name(int(target))
             result.append(
-                f"👤 {html.escape(get_display_name(int(target)))}\n🆔 {target}\n"
-                f"🚫 {', '.join(x[0] for x in active)}\n⏳ До: {format_time(max(x[1] for x in active))} МСК"
+                f"👤 {html.escape(name)}\n"
+                f"🚫 {', '.join(x[0] for x in active)}\n"
+                f"⏳ До: {format_time(max(x[1] for x in active))} МСК"
             )
     bot.send_message(
         uid,
@@ -346,22 +401,64 @@ def get_status_text():
 
 def get_full_status():
     return (
-        f"📊 СТАТУС СЕРВЕРА\n━━━━━━━━━━━━━━━━━━━━\n{html.escape(get_status_text())}\n\n"
-        f"🛠 Тех. работы: {'🔴 ВКЛ' if maintenance_mode else '🟢 ВЫКЛ'}\n"
+        f"📊 <b>СТАТУС СЕРВЕРА</b>\n━━━━━━━━━━━━━━━━━━━━\n{html.escape(get_status_text())}\n\n"
+        f"🛠 Тех.работы: {'🔴 ВКЛ' if maintenance_mode else '🟢 ВЫКЛ'}\n"
         f"💤 Сон: {'🔴 ВКЛ' if sleep_mode else '🟢 ВЫКЛ'}\n"
         f"⚖️ Модерация: {'🟢 ВКЛ' if moderation_enabled else '🔴 ВЫКЛ'}\n"
         f"🎮 Игры: {'🟢 ВКЛ' if games_enabled else '🔴 ВЫКЛ'}\n"
         f"🎰 Казино: {'🟢 ВКЛ' if casino_enabled else '🔴 ВЫКЛ'}\n"
-        f"🧪 Тест-режимы: {len(test_mode_chats)} сервер(ов)\n🕒 {current_time()} МСК"
+        f"🧪 Тест-режимы: {len(test_mode_chats)} сервер(ов)\n"
+        f"🕒 {current_time()} МСК"
     )
 
 
 def get_maintenance_text():
     return (
-        "━━━━━━━━━━━━━━━━━━━━━━\n🔧 ТЕХНИЧЕСКИЕ РАБОТЫ\n━━━━━━━━━━━━━━━━━━━━━━\n\n"
-        "⚙️ Бот временно недоступен. Попробуйте позже.\n\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        "🔧 <b>ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"{pick(MAINTENANCE_PHRASES)}\n\n"
+        "⏳ Попробуйте чуть позже — мы обязательно вернёмся!\n"
         "━━━━━━━━━━━━━━━━━━━━━━"
     )
+
+
+def get_sleep_text():
+    return (
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        "💤 <b>СПЯЩИЙ РЕЖИМ</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"{pick(SLEEP_PHRASES)}\n"
+        "━━━━━━━━━━━━━━━━━━━━━━"
+    )
+
+
+# ==================================================
+# ДОЛГИ
+# ==================================================
+def take_debt(uid, amount):
+    now = int(time.time())
+    if str(uid) in debts:
+        return None
+    last = float(debt_cooldowns.get(str(uid), 0))
+    if now - last < DEBT_COOLDOWN:
+        return "cooldown"
+    debts[str(uid)] = {"amount": int(amount), "taken": now, "due": now + DEBT_HOURS * 3600}
+    debt_cooldowns[str(uid)] = now
+    add_coins(uid, int(amount))
+    save_data()
+    return debts[str(uid)]
+
+
+def process_debts():
+    now = int(time.time())
+    for uid, d in list(debts.items()):
+        if now >= int(d["due"]):
+            total = int(d["amount"]) * DEBT_MULT
+            add_coins(int(uid), -total)
+            debts.pop(uid, None)
+            add_log("debt", f"Долг {get_display_name(int(uid))} просрочен: -{total} 🪙", None)
+    save_data()
 
 
 # ==================================================
@@ -386,6 +483,7 @@ def admin_keyboard():
     k.add(types.InlineKeyboardButton("🎮 Игровой режим", callback_data="games_toggle"))
     k.add(types.InlineKeyboardButton("📜 Правила игроков", callback_data="player_rules_admin"),
           types.InlineKeyboardButton("🛡 Правила админов", callback_data="admin_rules"))
+    k.add(types.InlineKeyboardButton("💡 Идея для бота", callback_data="admin_idea_submit"))
     k.add(types.InlineKeyboardButton("📊 Статус сервера", callback_data="status_edit"))
     return k
 
@@ -407,7 +505,7 @@ def logs_keyboard():
     k = types.InlineKeyboardMarkup(row_width=2)
     k.add(types.InlineKeyboardButton("⚙️ Действия", callback_data="logs_actions"),
           types.InlineKeyboardButton("📨 Обращения", callback_data="logs_messages"))
-    k.add(types.InlineKeyboardButton("🔎 Поиск по ID", callback_data="search_logs"),
+    k.add(types.InlineKeyboardButton("🔎 Поиск", callback_data="search_logs"),
           types.InlineKeyboardButton("⬅️ Назад", callback_data="admin_home"))
     return k
 
@@ -474,7 +572,7 @@ def staff_text():
     for title, members in [("👑 ГЛАВНЫЕ", chiefs_list), ("🖥 ТЕХОТДЕЛ", techs_list), ("🛡 АДМИНЫ", admins_list)]:
         if members:
             out.append(title)
-            out.extend(f"👤 {html.escape(get_display_name(x))} | {x}" for x in sorted(members))
+            out.extend(f"👤 {html.escape(get_display_name(x))}" for x in sorted(members))
     return "\n".join(out) or "Пусто."
 
 
@@ -486,21 +584,26 @@ def show_staff(uid, admin=False):
 
 def player_menu(uid):
     bot.send_message(uid,
-                     "✨ ПРИЁМНАЯ\n📝 Жалоба\n❓ Вопрос\n💡 Идея\n👥 Стафф\n📜 Правила",
+                     "✨ <b>ПРИЁМНАЯ</b>\n"
+                     "━━━━━━━━━━━━━━━━━━━━\n"
+                     "📝 Жалоба\n❓ Вопрос\n💡 Идея\n👥 Стафф\n📜 Правила",
                      parse_mode="HTML", reply_markup=player_keyboard())
 
 
 def admin_menu(uid):
     bot.send_message(
         uid,
-        f"⚙️ ЦЕНТР УПРАВЛЕНИЯ\n👤 {html.escape(get_display_name(uid))} | {get_role(uid)}\n"
-        f"🕒 {current_time()}\n📊 Статус: {html.escape(get_status_text())}",
+        f"⚙️ <b>ЦЕНТР УПРАВЛЕНИЯ</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"👤 {html.escape(get_display_name(uid))} | {get_role(uid)}\n"
+        f"🕒 {current_time()}\n"
+        f"📊 Статус: {html.escape(get_status_text())}",
         parse_mode="HTML", reply_markup=admin_keyboard(),
     )
 
 
 # ==================================================
-# FLASK / СТАРТ
+# FLASK
 # ==================================================
 @app.route("/")
 def home():
@@ -521,6 +624,7 @@ def start(message):
     uid = message.from_user.id
     register_user(message.from_user)
     if sleep_mode and not (uid == OWNER_ID or is_chief(uid) or is_tech(uid)):
+        bot.send_message(uid, get_sleep_text(), parse_mode="HTML")
         return
     if maintenance_mode and not (uid == OWNER_ID or is_chief(uid) or is_tech(uid)):
         bot.send_message(uid, get_maintenance_text(), parse_mode="HTML")
@@ -537,24 +641,25 @@ def myrole(message):
     register_user(message.from_user)
     bot.reply_to(
         message,
-        f"🏷 Ваша роль: {get_role(message.from_user.id)}\n🆔 {message.from_user.id}",
+        f"🏷 Ваша роль: {get_role(message.from_user.id)}\n👤 {html.escape(get_display_name(message.from_user.id))}",
         parse_mode="HTML",
     )
 
 
 # ==================================================
-# ТЕСТОВЫЙ РЕЖИМ / КОМАНДЫ ГРУППЫ
+# ТЕСТ-РЕЖИМ / КОМАНДЫ
 # ==================================================
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
                                   and m.text.lower().strip() in ("тест", "-тест"))
 def test_switch(message):
     uid, chat = message.from_user.id, message.chat.id
     if not can_control_test(uid):
-        return bot.reply_to(message, "⛔ Управлять тестовым режимом могут только владелец и техотдел.")
+        return bot.reply_to(message, deny_text("owner", "tech"), parse_mode="HTML")
     if message.text.lower().strip() == "тест":
         test_mode_chats.add(chat)
         save_data()
-        bot.reply_to(message, "🧪 ТЕСТОВЫЙ РЕЖИМ ВКЛЮЧЁН.\nВ этом сервере работает только команда «статус».")
+        bot.reply_to(message, "🧪 <b>ТЕСТОВЫЙ РЕЖИМ ВКЛЮЧЁН.</b>\nВ этом сервере работает только «статус».",
+                     parse_mode="HTML")
     else:
         test_mode_chats.discard(chat)
         save_data()
@@ -562,29 +667,47 @@ def test_switch(message):
 
 
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
-                                  and m.text.lower().strip() == "команды")
+                                  and m.text.lower().strip() in ("команды", "помощь", "help", "хелп"))
 def group_commands(message):
     if sleep_mode:
         return
     if test_mode(message.chat.id):
         return bot.reply_to(message, "🧪 Тестовый режим включён.\nДоступна только команда: статус")
     if maintenance_mode:
-        return bot.reply_to(message, "🔧 Технические работы.\nДоступна команда: статус", parse_mode="HTML")
+        return bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
 
     txt = (
-        "🤖 КОМАНДЫ БОТА\n\n"
-        "👤 Игрок: баланс • передать • магазин • лидеры • my warns\n"
-        "🎮 Игры: угадай\n"
-        "🎰 Казино: казино [ставка] — меню игр (включая мины и рулетку)\n"
-        "ℹ️ Служебные: статус • команды\n\n"
-        "🛡 Модерация (ответом на сообщение): Warn [причина] • unwarn • warns @ник\n"
-        "🔇 Mute [время] [причина] • unmute • кик • бан [срок] • разбан\n"
-        "💰 Экономика (главные): выдать [сумма] • отобрать [сумма]\n\n"
-        "📝 Дополнительные функции и управление — в ЛС бота."
+        "╔══════════════════════════╗\n"
+        "║   🤖  <b>КОМАНДЫ БОТА</b>   ║\n"
+        "╚══════════════════════════╝\n\n"
+        "🎮 <b>ИГРОВЫЕ</b>\n"
+        "├ <code>баланс</code> — профиль и монеты\n"
+        "├ <code>лидеры</code> — топ-10 по монетам\n"
+        "├ <code>магазин</code> — покупки\n"
+        "├ <code>угадай</code> — угадай 1–100 (1 мин, штраф −10 🪙)\n"
+        "└ <code>казино 100</code> — казино (мин. 10 🪙)\n\n"
+        "👤 <b>ДЛЯ ИГРОКОВ</b>\n"
+        "├ <code>передать 50</code> — перевод (ответом)\n"
+        "├ <code>my warns</code> — мои предупреждения\n"
+        "├ <code>долг</code> — справка о долгах\n"
+        "├ <code>долг 100</code> — взять (50–3000, раз в 24ч)\n"
+        "├ <code>вернуть долг</code> — погасить\n"
+        "└ <code>мои долги</code> — статус долга\n\n"
+        "🛡 <b>АДМИНИСТРАЦИЯ</b>\n"
+        "├ <code>Warn причина</code> · <code>unwarn</code> · <code>warns @ник</code>\n"
+        "├ <code>Mute 10 минут причина</code> · <code>unmute</code>\n"
+        "├ <code>кик</code> · <code>бан 7 дней причина</code> · <code>разбан</code>\n"
+        "├ <code>выдать 100</code> · <code>отобрать 100</code> · <code>отобрать все</code>\n"
+        "└ <code>тест / -тест</code> — тест-режим (техотдел)\n\n"
+        "ℹ️ <b>СЛУЖЕБНЫЕ</b>\n"
+        "├ <code>статус</code> — состояние сервера (для всех)\n"
+        "├ <code>команды</code> — этот список\n"
+        "└ <code>myrole</code> — своя роль\n\n"
+        "📩 <i>Обращения, жалобы, идеи, панель — в ЛС бота.</i>"
     )
     k = types.InlineKeyboardMarkup()
     try:
-        k.add(types.InlineKeyboardButton("Перейти в ЛС", url=f"https://t.me/{bot.get_me().username}"))
+        k.add(types.InlineKeyboardButton("📩 Открыть ЛС бота", url=f"https://t.me/{bot.get_me().username}"))
     except Exception:
         pass
     bot.reply_to(message, txt, parse_mode="HTML", reply_markup=k)
@@ -593,7 +716,150 @@ def group_commands(message):
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
                                   and m.text.lower().strip() == "статус")
 def cmd_status_chat(message):
+    if sleep_mode and message.from_user.id != OWNER_ID:
+        return
     bot.reply_to(message, get_full_status(), parse_mode="HTML")
+
+
+# ==================================================
+# ДОЛГИ
+# ==================================================
+@bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
+                                  and m.text.lower().strip() == "долг")
+def debt_info(message):
+    if test_mode(message.chat.id) or sleep_mode or maintenance_mode:
+        return
+    uid = message.from_user.id
+    d = debts.get(str(uid))
+    last = float(debt_cooldowns.get(str(uid), 0))
+    cd_left = max(0, int(DEBT_COOLDOWN - (time.time() - last))) if last else 0
+    lines = [
+        "💳 <b>СИСТЕМА ДОЛГОВ</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "📌 <code>долг [сумма]</code> — взять",
+        "📌 <code>вернуть долг</code> — погасить",
+        "📌 <code>мои долги</code> — статус",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "📊 <b>Условия:</b>",
+        f"• Минимум: <b>{DEBT_MIN}</b> 🪙",
+        f"• Максимум: <b>{DEBT_MAX}</b> 🪙",
+        f"• Срок: <b>{DEBT_HOURS} часов</b>",
+        f"• Штраф при просрочке: <b>×{DEBT_MULT}</b>",
+        f"• Кулдаун между займами: <b>24 часа</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "⚠️ <i>Не хватит монет — баланс уйдёт в минус</i>",
+    ]
+    if d:
+        left = int(d["due"]) - int(time.time())
+        h = max(0, left // 3600)
+        mn = max(0, (left % 3600) // 60)
+        lines += [
+            "━━━━━━━━━━━━━━━━━━━━",
+            "💼 <b>У ВАС АКТИВНЫЙ ДОЛГ:</b>",
+            f"💰 Сумма: {d['amount']} 🪙",
+            f"✅ К возврату: {d['amount']} 🪙",
+            f"⚠️ Штраф: {d['amount'] * DEBT_MULT} 🪙",
+            f"⏳ Осталось: {h}ч {mn}м",
+        ]
+    elif cd_left:
+        h = cd_left // 3600
+        mn = (cd_left % 3600) // 60
+        lines += [
+            "",
+            f"⏳ <b>Кулдаун:</b> можно взять через {h}ч {mn}м",
+        ]
+    else:
+        lines += ["", "✅ <b>Долг можно взять прямо сейчас</b>"]
+    bot.reply_to(message, "\n".join(lines), parse_mode="HTML")
+
+
+@bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
+                                  and m.text.lower().startswith("долг "))
+def take_debt_cmd(message):
+    if test_mode(message.chat.id) or sleep_mode or maintenance_mode:
+        return
+    uid = message.from_user.id
+    try:
+        amount = int(message.text.split()[1])
+    except (ValueError, IndexError):
+        return bot.reply_to(message, "Формат: <code>долг 100</code>", parse_mode="HTML")
+    if amount < DEBT_MIN:
+        return bot.reply_to(message, f"❌ Минимальный долг — {DEBT_MIN} 🪙")
+    if amount > DEBT_MAX:
+        return bot.reply_to(message, f"❌ Максимальный долг — <b>{DEBT_MAX} 🪙</b>", parse_mode="HTML")
+    res = take_debt(uid, amount)
+    if res is None:
+        return bot.reply_to(message, "⚠️ У вас уже есть активный долг.")
+    if res == "cooldown":
+        last = float(debt_cooldowns.get(str(uid), 0))
+        left = max(0, int(DEBT_COOLDOWN - (time.time() - last)))
+        h = left // 3600
+        mn = (left % 3600) // 60
+        return bot.reply_to(message, f"⏳ Кулдаун. Следующий займ через {h}ч {mn}м.")
+    bot.reply_to(
+        message,
+        f"💳 <b>ДОЛГ ВЗЯТ</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"💰 Получено: <b>{amount}</b> 🪙\n"
+        f"✅ Вернуть до срока: <b>{amount}</b> 🪙 (команда <code>вернуть долг</code>)\n"
+        f"⚠️ Если не вернёте за {DEBT_HOURS}ч — спишут <b>{amount * DEBT_MULT}</b> 🪙\n"
+        f"🕒 Срок: {format_time(res['due'])} МСК",
+        parse_mode="HTML",
+    )
+
+
+@bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
+                                  and m.text.lower().strip() in ("мои долги", "долги"))
+def my_debts(message):
+    if test_mode(message.chat.id) or sleep_mode or maintenance_mode:
+        return
+    process_debts()
+    uid = message.from_user.id
+    d = debts.get(str(uid))
+    if not d:
+        return bot.reply_to(message, "✅ У вас нет долгов.")
+    left = int(d["due"]) - int(time.time())
+    h = max(0, left // 3600)
+    mn = max(0, (left % 3600) // 60)
+    bot.reply_to(
+        message,
+        f"💳 <b>ВАШ ДОЛГ</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"💰 Сумма долга: {d['amount']} 🪙\n"
+        f"✅ Вернуть до срока: <b>{d['amount']}</b> 🪙\n"
+        f"⚠️ Штраф при просрочке: <b>{d['amount'] * DEBT_MULT}</b> 🪙\n"
+        f"⏳ Осталось: {h}ч {mn}м\n"
+        f"🕒 До: {format_time(d['due'])} МСК",
+        parse_mode="HTML",
+    )
+
+
+@bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
+                                  and m.text.lower().strip() == "вернуть долг")
+def repay_debt(message):
+    if test_mode(message.chat.id) or sleep_mode or maintenance_mode:
+        return
+    uid = message.from_user.id
+    d = debts.get(str(uid))
+    if not d:
+        return bot.reply_to(message, "✅ У вас нет долгов.")
+    principal = int(d["amount"])
+    if get_user_coins(uid) < principal:
+        return bot.reply_to(
+            message,
+            f"❌ Недостаточно монет.\n"
+            f"💵 Нужно вернуть: {principal} 🪙\n"
+            f"💰 У вас: {get_user_coins(uid)} 🪙\n"
+            f"⚠️ Не вернёте за {DEBT_HOURS}ч — спишут {principal * DEBT_MULT} 🪙",
+        )
+    add_coins(uid, -principal)
+    debts.pop(str(uid), None)
+    save_data()
+    bot.reply_to(
+        message,
+        f"✅ Долг погашен: −{principal} 🪙\n"
+        f"💰 Баланс: {get_user_coins(uid)} 🪙",
+    )
 
 
 # ==================================================
@@ -604,7 +870,6 @@ def is_protected(uid):
 
 
 def parse_duration(parts):
-    """parts = ['mute', '10', 'минут', 'причина', ...]"""
     if len(parts) < 3:
         return 0, "Без причины"
     try:
@@ -631,9 +896,9 @@ def give_warn(message):
     if test_mode(message.chat.id) or sleep_mode or maintenance_mode:
         return
     if not can_give_warns(message.from_user.id):
-        return
+        return bot.reply_to(message, deny_text("owner", "chief", "admin"), parse_mode="HTML")
     if not message.reply_to_message:
-        return bot.reply_to(message, "❌ Ответьте на сообщение: Warn Причина", parse_mode="HTML")
+        return bot.reply_to(message, "❌ Ответьте на сообщение: <code>Warn Причина</code>", parse_mode="HTML")
     target = message.reply_to_message.from_user
     if not target or target.is_bot:
         return
@@ -648,9 +913,9 @@ def give_warn(message):
     arr.append({"reason": reason, "date": now, "until": now + 7 * 86400, "admin_id": message.from_user.id})
     warns[str(target.id)] = arr
     count = len(arr)
-    add_log("warn", f"Варн {target.id}: {reason}. Всего {count}/3", message.from_user.id)
+    add_log("warn", f"Варн {get_display_name(target.id)}: {reason}. Всего {count}/3", message.from_user.id)
     text = (
-        f"⚠️ ПРЕДУПРЕЖДЕНИЕ\n👤 {html.escape(target.first_name or 'Игрок')}\n"
+        f"⚠️ <b>ПРЕДУПРЕЖДЕНИЕ</b>\n👤 {html.escape(get_display_name(target.id))}\n"
         f"📌 {html.escape(reason)}\n📊 {count}/3\n⏳ 7 дней"
     )
     if count == 3:
@@ -675,7 +940,7 @@ def remove_warn(message):
     tid = message.reply_to_message.from_user.id
     if warns.pop(str(tid), None):
         save_data()
-        add_log("warn", f"Сняты варны с {tid}", message.from_user.id)
+        add_log("warn", f"Сняты варны с {get_display_name(tid)}", message.from_user.id)
         bot.reply_to(message, "✅ Варны сняты.")
     else:
         bot.reply_to(message, "ℹ️ Варнов нет.")
@@ -719,14 +984,14 @@ def give_mute(message):
     if test_mode(message.chat.id) or sleep_mode or maintenance_mode or not can_give_warns(message.from_user.id):
         return
     if not message.reply_to_message:
-        return bot.reply_to(message, "Ответьте на игрока: Mute 1 минута Причина", parse_mode="HTML")
+        return bot.reply_to(message, "Ответьте на игрока: <code>Mute 1 минута Причина</code>", parse_mode="HTML")
     target = message.reply_to_message.from_user
     if not target or is_protected(target.id):
         return bot.reply_to(message, "⛔ Нельзя мутить администрацию.")
     parts = message.text.split(maxsplit=3)
     duration, reason = parse_duration(parts)
     if not duration:
-        return bot.reply_to(message, "❌ Формат: Mute 10 минут Причина")
+        return bot.reply_to(message, "❌ Формат: <code>Mute 10 минут Причина</code>", parse_mode="HTML")
     reason = "[МУТ] " + reason
     until = apply_restriction(target.id, "all", duration, reason, message.from_user.id)
     for cat in restrictions[str(target.id)]:
@@ -744,8 +1009,7 @@ def give_mute(message):
         )
         bot.reply_to(message, f"🔇 Мут до {format_time(until)}\n📌 {html.escape(reason[6:])}", parse_mode="HTML")
     except Exception as e:
-        bot.reply_to(message, f"⚠️ Запись мута создана, но Telegram не применил мут: {html.escape(str(e)[:200])}")
-    add_log("mute", f"Мут {target.id} до {format_time(until)}: {reason}", message.from_user.id)
+        bot.reply_to(message, f"⚠️ Запись создана, но Telegram не применил мут: {html.escape(str(e)[:200])}")
 
 
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
@@ -768,8 +1032,8 @@ def remove_mute(message):
             ),
         )
     except Exception as e:
-        return bot.reply_to(message, f"⚠️ Не удалось снять мут Telegram: {html.escape(str(e)[:180])}")
-    bot.reply_to(message, "✅ Мут снят." if removed else "✅ Ограничения Telegram сняты (записи мута не было).")
+        return bot.reply_to(message, f"⚠️ Не удалось снять мут: {html.escape(str(e)[:180])}")
+    bot.reply_to(message, "✅ Мут снят." if removed else "✅ Ограничения Telegram сняты.")
 
 
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
@@ -796,7 +1060,8 @@ def ban_user(message):
     if test_mode(message.chat.id) or sleep_mode or maintenance_mode or not can_give_warns(message.from_user.id):
         return
     if not message.reply_to_message:
-        return bot.reply_to(message, "Ответьте: бан или бан 7 дней Причина", parse_mode="HTML")
+        return bot.reply_to(message, "Ответьте: <code>бан</code> или <code>бан 7 дней Причина</code>",
+                            parse_mode="HTML")
     target = message.reply_to_message.from_user
     if is_protected(target.id):
         return bot.reply_to(message, "⛔ Нельзя банить администрацию.")
@@ -805,7 +1070,7 @@ def ban_user(message):
         bot.ban_chat_member(message.chat.id, target.id, until_date=(int(time.time()) + duration if duration else 0))
         label = f"на {duration // 86400} дн." if duration else "навсегда/до разбана"
         bot.reply_to(message, f"🚫 Забанен {label}.\n📌 {html.escape(reason)}", parse_mode="HTML")
-        add_log("ban", f"Бан {target.id}: {reason}", message.from_user.id)
+        add_log("ban", f"Бан {get_display_name(target.id)}: {reason}", message.from_user.id)
     except Exception as e:
         bot.reply_to(message, f"⚠️ Ошибка бана: {html.escape(str(e)[:180])}")
 
@@ -831,7 +1096,7 @@ def unban_user(message):
                                   and m.text.lower().startswith("выдать "))
 def economy_add(message):
     if test_mode(message.chat.id) or not can_manage_economy(message.from_user.id):
-        return
+        return bot.reply_to(message, deny_text("owner", "chief"), parse_mode="HTML")
     if not message.reply_to_message:
         return bot.reply_to(message, "Ответьте на игрока.")
     try:
@@ -842,14 +1107,14 @@ def economy_add(message):
         return bot.reply_to(message, "Сумма должна быть положительной.")
     tid = message.reply_to_message.from_user.id
     add_coins(tid, amount)
-    bot.reply_to(message, f"✅ Выдано {amount} 🪙")
+    bot.reply_to(message, f"✅ Выдано {amount} 🪙\n💰 Теперь у игрока: {get_user_coins(tid)} 🪙")
 
 
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
                                   and m.text.lower().strip() == "отобрать все")
 def economy_remove_all(message):
     if test_mode(message.chat.id) or not can_take_all(message.from_user.id):
-        return
+        return bot.reply_to(message, deny_text("owner", "chief", "tech"), parse_mode="HTML")
     if not message.reply_to_message:
         return bot.reply_to(message, "Ответьте на игрока.")
     tid = message.reply_to_message.from_user.id
@@ -862,7 +1127,7 @@ def economy_remove_all(message):
                                   and m.text.lower().startswith("отобрать "))
 def economy_remove(message):
     if test_mode(message.chat.id) or not can_manage_economy(message.from_user.id):
-        return
+        return bot.reply_to(message, deny_text("owner", "chief"), parse_mode="HTML")
     if not message.reply_to_message:
         return bot.reply_to(message, "Ответьте на игрока.")
     try:
@@ -873,7 +1138,7 @@ def economy_remove(message):
         return bot.reply_to(message, "Сумма должна быть положительной.")
     tid = message.reply_to_message.from_user.id
     add_coins(tid, -amount)
-    bot.reply_to(message, f"✅ Отобрано {amount} 🪙")
+    bot.reply_to(message, f"✅ Отобрано {amount} 🪙\n💰 Остаток: {get_user_coins(tid)} 🪙")
 
 
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
@@ -882,11 +1147,11 @@ def transfer(message):
     if test_mode(message.chat.id):
         return
     if not message.reply_to_message:
-        return bot.reply_to(message, "Ответьте игроку: передать 50", parse_mode="HTML")
+        return bot.reply_to(message, "Ответьте игроку: <code>передать 50</code>", parse_mode="HTML")
     try:
         amount = int(message.text.split()[1])
     except (ValueError, IndexError):
-        return bot.reply_to(message, "Формат: передать 50")
+        return bot.reply_to(message, "Формат: <code>передать 50</code>", parse_mode="HTML")
     if amount <= 0:
         return bot.reply_to(message, "Сумма должна быть положительной.")
     sender = message.from_user.id
@@ -902,8 +1167,8 @@ def transfer(message):
     register_user(message.reply_to_message.from_user)
     bot.reply_to(
         message,
-        f"✅ {html.escape(get_display_name(sender))} перевёл {amount} 🪙 для "
-        f"{html.escape(get_display_name(target))}.",
+        f"💸 {html.escape(get_display_name(sender))} → {html.escape(get_display_name(target))}\n"
+        f"📦 Сумма: {amount} 🪙",
     )
 
 
@@ -912,18 +1177,30 @@ def transfer(message):
 def balance(message):
     if test_mode(message.chat.id) or sleep_mode or maintenance_mode:
         return
+    process_debts()
     uid = message.from_user.id
     register_user(message.from_user)
     boost = casino_boost_lvl.get(uid, 0)
     vip = vip_until.get(uid, 0)
     free = free_bets.get(uid, 0)
     mult = coin_multiplier_until.get(uid, 0)
+    debt = debts.get(str(uid))
+    debt_line = ""
+    if debt:
+        left = int(debt["due"]) - int(time.time())
+        debt_line = (
+            f"\n💳 Долг: {debt['amount']} 🪙 "
+            f"(вернуть до {format_time(debt['due'])}, осталось {max(0, left // 3600)}ч, "
+            f"иначе штраф {debt['amount'] * DEBT_MULT} 🪙)"
+        )
     txt = (
-        f"💰 ВАШ ПРОФИЛЬ\n━━━━━━━━━━━━━━━━━━━━\n👤 {html.escape(get_name(uid))}\n"
-        f"🪙 Монеты: {get_user_coins(uid)}\n🎰 Буст: ур. {boost}\n"
+        f"💰 <b>ВАШ ПРОФИЛЬ</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+        f"👤 {html.escape(get_display_name(uid))}\n"
+        f"🪙 Монеты: <b>{get_user_coins(uid)}</b>\n"
+        f"🎰 Буст: ур. {boost} (+{int(boost * 2)}% шанс)\n"
         f"⭐ VIP: {'до ' + format_time(vip) if vip > time.time() else 'Нет'}\n"
         f"💰 Множитель: {'активен до ' + format_time(mult) if mult > time.time() else 'Нет'}\n"
-        f"🎟 Бесплатных ставок: {free}"
+        f"🎟 Бесплатных ставок: {free}{debt_line}"
     )
     bot.reply_to(message, txt, parse_mode="HTML")
 
@@ -936,7 +1213,8 @@ def shop(message):
     if not games_enabled:
         return bot.reply_to(message, "🎮 Игры отключены.")
     shop_chat_ids[(message.from_user.id, message.chat.id)] = message.chat.id
-    bot.reply_to(message, "🛒 МАГАЗИН\nВыберите товар:", parse_mode="HTML", reply_markup=shop_keyboard())
+    bot.reply_to(message, "🛒 <b>МАГАЗИН</b>\nВыберите товар 👇", parse_mode="HTML",
+                 reply_markup=shop_keyboard())
 
 
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
@@ -946,7 +1224,7 @@ def leaders(message):
         return
     if not economy:
         return bot.reply_to(message, "🏆 Пока нет игроков в рейтинге.")
-    txt = "🏆 ТОП ПО МОНЕТАМ\n"
+    txt = "🏆 <b>ТОП ПО МОНЕТАМ</b>\n"
     for i, (uid, coins) in enumerate(sorted(economy.items(), key=lambda x: x[1], reverse=True)[:10], 1):
         vip = "⭐ " if vip_until.get(int(uid), 0) > time.time() else ""
         txt += f"{i}. {vip}{html.escape(get_display_name(int(uid)))} — {coins} 🪙\n"
@@ -956,6 +1234,27 @@ def leaders(message):
 # ==================================================
 # КАЗИНО
 # ==================================================
+def casino_menu_text(uid, bet, free=False):
+    coins = get_user_coins(uid)
+    boost = casino_boost_lvl.get(uid, 0)
+    vip = vip_until.get(uid, 0) > time.time()
+    mult = coin_multiplier_until.get(uid, 0) > time.time()
+    free_cnt = free_bets.get(uid, 0)
+    label = "🎟 БЕСПЛАТНАЯ СТАВКА" if free else f"💰 Ставка: {bet} 🪙"
+    return (
+        "🎰 <b>КАЗИНО</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"{label}\n"
+        f"🪙 Баланс: {coins}\n"
+        f"🎰 Буст: ур. {boost} (+{int(boost * 2)}% шанс)\n"
+        f"⭐ VIP: {'✅ активен (+5%)' if vip else '❌ нет'}\n"
+        f"💰 Множитель: {'✅ x2 активен' if mult else '❌ нет'}\n"
+        f"🎟 Бесплатных ставок: {free_cnt}\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Выберите игру 👇"
+    )
+
+
 def casino_start(message):
     uid = message.from_user.id
     now = time.time()
@@ -967,14 +1266,23 @@ def casino_start(message):
     try:
         bet = int(message.text.split()[1])
     except (ValueError, IndexError):
-        return bot.reply_to(message, "Формат: казино 100", parse_mode="HTML")
+        return bot.reply_to(
+            message,
+            "🎰 <b>КАЗИНО</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+            "Формат: <code>казино 100</code>\n"
+            "Минимальная ставка — 10 🪙",
+            parse_mode="HTML",
+        )
     if bet < 10:
-        return bot.reply_to(message, "Минимальная ставка — 10.")
+        return bot.reply_to(message, "❌ Минимальная ставка — 10 🪙")
     free = free_bets.get(uid, 0) > 0
     if not free and get_user_coins(uid) < bet:
-        return bot.reply_to(message, "Недостаточно монет.")
-    if uid in active_casino_games or uid in active_mines:
-        return bot.reply_to(message, "У вас уже есть активная игра.")
+        return bot.reply_to(
+            message,
+            f"❌ Недостаточно монет.\n💰 У вас: {get_user_coins(uid)} 🪙\n🎰 Нужно: {bet} 🪙",
+        )
+    if uid in active_casino_games or uid in active_mines or uid in active_roulette:
+        return bot.reply_to(message, "⚠️ У вас уже есть активная игра. Завершите её.")
     if free:
         free_bets[uid] -= 1
         save_data()
@@ -982,8 +1290,8 @@ def casino_start(message):
         add_coins(uid, -bet)
     last_casino_action[uid] = now
     active_casino_games[uid] = {"bet": bet, "chat_id": message.chat.id, "free": free, "type": None}
-    label = "БЕСПЛАТНАЯ ставка" if free else f"Ставка {bet}"
-    bot.reply_to(message, f"🎰 {label} принята. Выберите игру:", reply_markup=casino_games_keyboard())
+    bot.reply_to(message, casino_menu_text(uid, bet, free), parse_mode="HTML",
+                 reply_markup=casino_games_keyboard())
 
 
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
@@ -992,7 +1300,7 @@ def cmd_casino(message):
     if test_mode(message.chat.id) or sleep_mode or maintenance_mode:
         return
     if not casino_enabled:
-        return bot.reply_to(message, "🎰 Казино отключено.")
+        return bot.reply_to(message, "🎰 Казино отключено администрацией.")
     register_user(message.from_user)
     casino_start(message)
 
@@ -1009,64 +1317,146 @@ def win_payout(uid, bet, multiplier=2):
     return amount
 
 
+def result_text(title, bet, lines, won=0, balance=0, extra=""):
+    body = "\n".join(lines)
+    footer = "━━━━━━━━━━━━━━━━━━━━"
+    if won > 0:
+        res = f"🎉 <b>ВЫИГРЫШ: +{won} 🪙</b>"
+    else:
+        res = f"💸 <b>Проигрыш: -{bet} 🪙</b>"
+    tail = f"\n{extra}" if extra else ""
+    return f"{title}\n{footer}\n{body}{tail}\n{footer}\n{res}\n💰 Баланс: {balance} 🪙"
+
+
 def casino_finish(call, uid, text):
     active_casino_games.pop(uid, None)
     active_mines.pop(uid, None)
+    active_roulette.pop(uid, None)
     try:
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, parse_mode="HTML")
     except Exception:
-        bot.send_message(call.message.chat.id, text, parse_mode="HTML")
+        try:
+            bot.send_message(call.message.chat.id, text, parse_mode="HTML")
+        except Exception:
+            pass
 
 
-@bot.callback_query_handler(func=lambda c: c.data.startswith("cas_"))
+@bot.callback_query_handler(func=lambda c: c.data.startswith("cas_") and c.data != "cas_roul_noop")
 def casino_callbacks(call):
     uid = call.from_user.id
     data = call.data
     game = active_casino_games.get(uid)
+
+    # --- Инфо об игре ---
+    if data.startswith("cas_info_"):
+        bot.answer_callback_query(call.id)
+        if not game:
+            try:
+                bot.edit_message_text(
+                    "🎰 Игра завершена. Начните: <code>казино [ставка]</code>",
+                    call.message.chat.id, call.message.message_id,
+                    parse_mode="HTML", reply_markup=casino_games_keyboard(),
+                )
+            except Exception:
+                pass
+            return
+        bet = game["bet"]
+        boost = boost_bonus(uid)
+        infos = {
+            "coin": (
+                "🪙 <b>МОНЕТКА</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+                "Выберите: Орёл / Решка / Ребро.\n\n"
+                "🦅 Орёл — x2\n🪙 Решка — x2\n🧱 Ребро — x3 (шанс ~10%)\n\n"
+                f"🎰 Ваш буст снижает шанс ребра: {int(boost * 100)}%"
+            ),
+            "dice": (
+                "🎲 <b>КУБИКИ</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+                "Два кубика (сумма 2–12).\n\n"
+                "✅ Сумма &gt; 7 — x2\n❌ Сумма ≤ 7 — проигрыш\n\n"
+                f"🎰 Буст даёт шанс перебросить: {int(boost * 100)}%"
+            ),
+            "num": (
+                "🔢 <b>УГАДАЙ ЧИСЛО</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+                "Число от 1 до 30.\n\n"
+                "🎯 Попыток: <b>5</b>\n✅ Угадали — x2\n"
+                "💬 Пишите число прямо в чат"
+            ),
+            "roulette": (
+                "🔫 <b>РУССКАЯ РУЛЕТКА</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+                "Барабан 6 гнёзд, 1–5 боевых патронов.\n\n"
+                "1 патрон → x1.5\n2 патрона → x2.0\n"
+                "3 патрона → x2.5\n4 патрона → x3.0\n"
+                "5 патронов → x3.5\n\n"
+                f"🎰 Шанс спастись (буст): {int(boost * 100)}%"
+            ),
+            "mines": (
+                "💣 <b>МИННОЕ ПОЛЕ 5×5</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+                "Каждая безопасная клетка: +80% ставки.\n"
+                "💥 Мина — теряете всё.\n"
+                "💰 «Забрать» — забрать накопленное."
+            ),
+        }
+        key = data[8:]
+        k = types.InlineKeyboardMarkup(row_width=1)
+        k.add(types.InlineKeyboardButton(f"▶️ Играть (ставка {bet})", callback_data="cas_play_" + key))
+        k.add(types.InlineKeyboardButton("⬅️ Назад к играм", callback_data="cas_back"))
+        try:
+            bot.edit_message_text(
+                infos.get(key, "Игра"), call.message.chat.id, call.message.message_id,
+                reply_markup=k, parse_mode="HTML",
+            )
+        except Exception as e:
+            print("cas_info_ fail:", e)
+        return
+
+    # --- Назад ---
+    if data == "cas_back":
+        bot.answer_callback_query(call.id)
+        if not game:
+            return
+        try:
+            bot.edit_message_text(
+                casino_menu_text(uid, game["bet"], game.get("free", False)),
+                call.message.chat.id, call.message.message_id,
+                reply_markup=casino_games_keyboard(), parse_mode="HTML",
+            )
+        except Exception:
+            pass
+        return
+
+    # --- Рулетка: кнопки патронов и выстрел ---
+    if data.startswith("cas_roul_") or data == "cas_roul_shoot":
+        bot.answer_callback_query(call.id)
+        return _roulette_callback(uid, data, call)
+
+    # --- Дальше нужен game ---
     if not game:
-        return bot.answer_callback_query(call.id, "Игра завершена.", show_alert=True)
+        return bot.answer_callback_query(call.id, "Игра завершена. Начните: казино [ставка]", show_alert=True)
     if game.get("chat_id") != call.message.chat.id:
         return bot.answer_callback_query(call.id, "Эта игра в другом чате.", show_alert=True)
+
+    bot.answer_callback_query(call.id)
     bet = game["bet"]
     boost = boost_bonus(uid)
 
-    if data.startswith("cas_info_"):
-        bot.answer_callback_query(call.id)
-        infos = {
-            "coin": "🪙 Монетка. Орёл/решка — x2, ребро — x3 (шанс ребра 10%).",
-            "dice": "🎲 Два кубика. Сумма выше 7 — выигрыш x2.",
-            "num": "🔢 Число 1–30. 6 попыток, угадали — x2.",
-            "roulette": "🔫 Рулетка. Выберите патроны; чем больше, тем рискованнее.",
-            "mines": "💣 Минное поле 5×5. Безопасная клетка добавляет 80% ставки; можно забрать.",
-        }
-        key = data[8:]
-        k = types.InlineKeyboardMarkup()
-        k.add(types.InlineKeyboardButton("Играть", callback_data="cas_play_" + key))
-        k.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="cas_back"))
-        return bot.edit_message_text(
-            infos.get(key, "Игра"), call.message.chat.id, call.message.message_id, reply_markup=k
-        )
-
-    if data == "cas_back":
-        bot.answer_callback_query(call.id)
-        return bot.edit_message_text(
-            "Ставка принята. Выберите игру:", call.message.chat.id, call.message.message_id,
-            reply_markup=casino_games_keyboard(),
-        )
-
-    bot.answer_callback_query(call.id)
-
     if data == "cas_play_coin":
         k = types.InlineKeyboardMarkup(row_width=2)
-        k.add(types.InlineKeyboardButton("🦅 Орёл", callback_data="cas_coin_eagle"),
-              types.InlineKeyboardButton("🪙 Решка", callback_data="cas_coin_tail"))
-        k.add(types.InlineKeyboardButton("🧱 Ребро", callback_data="cas_coin_edge"))
-        return bot.edit_message_text(
-            "Выберите сторону:", call.message.chat.id, call.message.message_id, reply_markup=k
-        )
+        k.add(types.InlineKeyboardButton("🦅 Орёл (x2)", callback_data="cas_coin_eagle"),
+              types.InlineKeyboardButton("🪙 Решка (x2)", callback_data="cas_coin_tail"))
+        k.add(types.InlineKeyboardButton("🧱 Ребро (x3)", callback_data="cas_coin_edge"))
+        try:
+            bot.edit_message_text(
+                f"🪙 <b>МОНЕТКА</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+                f"💰 Ставка: {bet} 🪙\n🎰 Шанс ребра: {int(max(0.10 - boost, 0.02) * 100)}%\n"
+                f"━━━━━━━━━━━━━━━━━━━━\nВыберите сторону 👇",
+                call.message.chat.id, call.message.message_id, reply_markup=k, parse_mode="HTML",
+            )
+        except Exception:
+            pass
+        return
 
     if data.startswith("cas_coin_"):
-        choice = data.split("_")[-1]  # eagle / tail / edge
+        choice = data.split("_")[-1]
         edge_chance = max(0.10 - boost, 0.02)
         r = random.random()
         if r < edge_chance:
@@ -1075,54 +1465,58 @@ def casino_callbacks(call):
             side = "eagle"
         else:
             side = "tail"
-        if choice == side:
-            mult = 3 if choice == "edge" else 2
-            won = win_payout(uid, bet, mult)
-            res = f"🎉 Выпало {side}! Вы получили {won} монет."
-        else:
-            res = f"😢 Выпало {side}. Ставка проиграна."
-        return casino_finish(call, uid, "🪙 МОНЕТКА\n\n" + res)
+        names = {"eagle": "🦅 Орёл", "tail": "🪙 Решка", "edge": "🧱 Ребро"}
+        won = win_payout(uid, bet, 3 if choice == "edge" else 2) if choice == side else 0
+        text = result_text(
+            "🪙 <b>МОНЕТКА — РЕЗУЛЬТАТ</b>", bet,
+            [f"👤 Ваш выбор: {names[choice]}",
+             f"🎲 Выпало: {names[side]}",
+             f"🎯 Множитель: x{3 if side == 'edge' else 2}"],
+            won, get_user_coins(uid),
+        )
+        return casino_finish(call, uid, text)
 
     if data == "cas_play_dice":
         d1, d2 = random.randint(1, 6), random.randint(1, 6)
         total = d1 + d2
+        rerolled = False
         if total <= 7 and random.random() < boost:
             d1, d2 = random.randint(1, 6), random.randint(1, 6)
             total = d1 + d2
-        if total > 7:
-            won = win_payout(uid, bet, 2)
-            res = f"🎉 Победа! Получено {won} 🪙"
-        else:
-            res = "😢 Проигрыш (сумма не выше 7)."
-        return casino_finish(call, uid, f"🎲 КУБИКИ\n\nВыпало {d1}+{d2}={total}\n{res}")
+            rerolled = True
+        won = win_payout(uid, bet, 2) if total > 7 else 0
+        lines = [
+            f"🎲 Кубик 1: {d1}", f"🎲 Кубик 2: {d2}", f"➕ Сумма: {total}",
+            f"🎯 Условие: {'✅ выполнено' if total > 7 else '❌ не выполнено'} (нужно > 7)",
+        ]
+        extra = "🎰 Сработал буст — переброс!" if rerolled else ""
+        return casino_finish(call, uid, result_text("🎲 <b>КУБИКИ — РЕЗУЛЬТАТ</b>", bet, lines,
+                                                    won, get_user_coins(uid), extra))
 
     if data == "cas_play_num":
-        game.update({"type": "num", "secret": random.randint(1, 30), "attempts": 6})
-        return bot.edit_message_text(
-            "🔢 Я загадал 1–30. Напишите число в чат. 6 попыток.",
-            call.message.chat.id, call.message.message_id,
-        )
+        secret = random.randint(1, 30)
+        game.update({"type": "num", "secret": secret, "attempts": 5})
+        try:
+            bot.edit_message_text(
+                "🔢 <b>УГАДАЙ ЧИСЛО</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+                f"💰 Ставка: {bet} 🪙\n🎯 Диапазон: 1–30\n"
+                f"🔁 Попыток: 5\n🏆 Выигрыш: x2\n"
+                "━━━━━━━━━━━━━━━━━━━━\n💬 Напишите число прямо в чат:",
+                call.message.chat.id, call.message.message_id, parse_mode="HTML",
+            )
+        except Exception:
+            pass
+        return
 
     if data == "cas_play_roulette":
-        k = types.InlineKeyboardMarkup(row_width=3)
-        for b in range(1, 6):
-            k.add(types.InlineKeyboardButton(f"{b} патрон(а) | x{1 + b * 0.5}", callback_data=f"cas_roul_{b}"))
-        return bot.edit_message_text(
-            "Выберите патроны (в барабане 6):", call.message.chat.id, call.message.message_id, reply_markup=k
-        )
-
-    if data.startswith("cas_roul_"):
-        bullets = int(data.rsplit("_", 1)[1])
-        mult = 1 + bullets * 0.5
-        shot = random.randint(1, 6) <= bullets
-        if shot and boost > 0 and random.random() < boost:
-            shot = False
-        if not shot:
-            won = win_payout(uid, bet, mult)
-            res = f"Щелчок! Вы выиграли {won} монет."
-        else:
-            res = "💥 Выстрел! Ставка проиграна."
-        return casino_finish(call, uid, "🔫 РУЛЕТКА\n\n" + res)
+        active_roulette[uid] = {
+            "bet": bet,
+            "bullets": 1,
+            "chat_id": call.message.chat.id,
+            "msg_id": call.message.message_id,
+            "free": game.get("free", False),
+        }
+        return roulette_render(uid)
 
     if data == "cas_play_mines":
         game["type"] = "mines"
@@ -1133,12 +1527,90 @@ def casino_callbacks(call):
         active_mines[uid] = game
         active_casino_games.pop(uid, None)
         draw_mines(call.message.chat.id, call.message.message_id, uid)
+        return
+
+
+def _roulette_callback(uid, data, call):
+    if data == "cas_roul_shoot":
+        st = active_roulette.pop(uid, None)
+        if not st:
+            return bot.answer_callback_query(call.id, "Игра устарела.", show_alert=True)
+        bet = st["bet"]
+        bullets = st["bullets"]
+        mult = 1.0 + 0.5 * bullets
+        slot = random.randint(1, 6)
+        shot = slot <= bullets
+        saved = False
+        boost = boost_bonus(uid)
+        if shot and boost > 0 and random.random() < boost:
+            shot = False
+            saved = True
+        won = win_payout(uid, bet, mult) if not shot else 0
+        lines = [
+            f"🔫 Патронов: {bullets} из 6",
+            f"🎲 Выпало гнездо: {slot}",
+            f"🎯 Множитель: x{mult}",
+            f"💀 {'Выстрел!' if shot else 'Щелчок — вы живы'}",
+        ]
+        extra = "🎰 Буст спас вас от выстрела!" if saved else ""
+        return casino_finish(call, uid, result_text("🔫 <b>РУССКАЯ РУЛЕТКА — РЕЗУЛЬТАТ</b>", bet, lines,
+                                                    won, get_user_coins(uid), extra))
+
+    if data.startswith("cas_roul_") and data[9:].isdigit():
+        bullets = int(data[9:])
+        st = active_roulette.get(uid)
+        if not st:
+            return bot.answer_callback_query(call.id, "Игра устарела.", show_alert=True)
+        st["bullets"] = max(1, min(5, bullets))
+        return roulette_render(uid)
+
+
+def roulette_render(uid):
+    st = active_roulette.get(uid)
+    if not st:
+        return
+    bullets = st["bullets"]
+    bet = st["bet"]
+    mult = 1.0 + 0.5 * bullets
+    boost = boost_bonus(uid)
+    text = (
+        "🔫 <b>РУССКАЯ РУЛЕТКА</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"💰 Ставка: {bet} 🪙\n"
+        f"🔫 Патронов: <b>{bullets}</b> из 6\n"
+        f"🎯 Шанс выстрела: {int(bullets / 6 * 100)}%\n"
+        f"🏆 Множитель: x{mult}\n"
+        f"🎰 Шанс спастись (буст): {int(boost * 100)}%\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Настройте патроны и жмите «Выстрел» 👇"
+    )
+    k = types.InlineKeyboardMarkup(row_width=3)
+    k.add(
+        types.InlineKeyboardButton("➖", callback_data=f"cas_roul_{max(1, bullets - 1)}"),
+        types.InlineKeyboardButton(f"{bullets} 🔫 / 6", callback_data="cas_roul_noop"),
+        types.InlineKeyboardButton("➕", callback_data=f"cas_roul_{min(5, bullets + 1)}"),
+    )
+    k.add(types.InlineKeyboardButton(f"🔥 ВЫСТРЕЛ (x{mult})", callback_data="cas_roul_shoot"))
+    k.add(types.InlineKeyboardButton("⬅️ Назад к играм", callback_data="cas_back"))
+    try:
+        bot.edit_message_text(text, st["chat_id"], st["msg_id"], reply_markup=k, parse_mode="HTML")
+    except Exception as e:
+        print("roulette_render fail:", e)
+
+
+@bot.callback_query_handler(func=lambda c: c.data == "cas_roul_noop")
+def roulette_noop(call):
+    bot.answer_callback_query(call.id)
 
 
 def draw_mines(chat_id, msg_id, uid):
     game = active_mines.get(uid)
     if not game:
         return
+    bet = game["bet"]
+    opened = len(game["opened"])
+    mine_count = len(game["mines"])
+    win_sum = int(game["win_sum"])
     k = types.InlineKeyboardMarkup(row_width=5)
     buttons = []
     for i in range(25):
@@ -1150,12 +1622,16 @@ def draw_mines(chat_id, msg_id, uid):
     for i in range(0, 25, 5):
         k.add(buttons[i:i + 5])
     if game["win_sum"] > 0:
-        k.add(types.InlineKeyboardButton(f"💰 Забрать {int(game['win_sum'])}", callback_data="mine_take"))
+        k.add(types.InlineKeyboardButton(f"💰 Забрать {win_sum} 🪙", callback_data="mine_take"))
+    text = (
+        "💣 <b>МИННОЕ ПОЛЕ 5×5</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+        f"💰 Ставка: {bet} 🪙\n💥 Мин на поле: {mine_count}\n"
+        f"✅ Открыто: {opened}\n🪙 Накоплено: {win_sum} 🪙\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Открывайте клетки. Можно забрать в любой момент."
+    )
     try:
-        bot.edit_message_text(
-            f"💣 МИННОЕ ПОЛЕ\nСтавка: {game['bet']}\nНакоплено: {int(game['win_sum'])}",
-            chat_id, msg_id, reply_markup=k, parse_mode="HTML",
-        )
+        bot.edit_message_text(text, chat_id, msg_id, reply_markup=k, parse_mode="HTML")
     except Exception:
         pass
 
@@ -1177,7 +1653,8 @@ def mine_callback(call):
         bot.answer_callback_query(call.id, "Вы забрали выигрыш.")
         try:
             bot.edit_message_text(
-                f"💰 Вы забрали {amount} монет!", call.message.chat.id, call.message.message_id, parse_mode="HTML"
+                f"💰 Вы забрали {amount} монет!\n💰 Баланс: {get_user_coins(uid)} 🪙",
+                call.message.chat.id, call.message.message_id, parse_mode="HTML",
             )
         except Exception:
             pass
@@ -1194,7 +1671,8 @@ def mine_callback(call):
         active_mines.pop(uid, None)
         try:
             bot.edit_message_text(
-                f"💥 БАХ!\nВы попали на мину и потеряли ставку {game['bet']} 🪙.",
+                f"💥 <b>БАХ!</b>\nВы попали на мину и потеряли ставку {game['bet']} 🪙.\n"
+                f"💰 Баланс: {get_user_coins(uid)} 🪙",
                 call.message.chat.id, call.message.message_id, parse_mode="HTML",
             )
         except Exception:
@@ -1205,47 +1683,31 @@ def mine_callback(call):
     draw_mines(call.message.chat.id, call.message.message_id, uid)
 
 
-@bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text and m.text.isdigit())
-def numeric_games(message):
-    if test_mode(message.chat.id) or sleep_mode or maintenance_mode:
+# ==================================================
+# УГАДАЙ ЧИСЛО ВНЕ КАЗИНО
+# ==================================================
+def _guess_timeout(chat_id):
+    time.sleep(GUESS_TIME)
+    game = active_games.get(chat_id)
+    if not game:
         return
-    uid = message.from_user.id
-    guess = int(message.text)
-    game = active_casino_games.get(uid)
-    if game and game.get("type") == "num" and game.get("chat_id") == message.chat.id:
-        if not 1 <= guess <= 30:
-            return bot.reply_to(message, "Число от 1 до 30.")
-        game["attempts"] -= 1
-        secret = game["secret"]
-        bet = game["bet"]
-        if guess == secret:
-            won = win_payout(uid, bet, 2)
-            active_casino_games.pop(uid, None)
-            bot.reply_to(message, f"🎉 Угадали {secret}! +{won} 🪙")
-        elif game["attempts"] <= 0:
-            active_casino_games.pop(uid, None)
-            bot.reply_to(message, f"Попытки закончились. Число: {secret}.")
-        else:
-            hint = "больше" if secret > guess else "меньше"
-            bot.reply_to(message, f"Число {hint} {guess}. Осталось: {game['attempts']}")
-        return
-
-    secret = active_games.get(message.chat.id)
-    if secret is not None:
-        if not 1 <= guess <= 100:
-            return
-        if guess < secret:
-            bot.reply_to(message, f"📉 Больше, чем {guess}.")
-        elif guess > secret:
-            bot.reply_to(message, f"📈 Меньше, чем {guess}.")
-        else:
-            active_games.pop(message.chat.id, None)
-            register_user(message.from_user)
-            reward = 10 * (2 if coin_multiplier_until.get(uid, 0) > time.time() else 1)
-            if vip_until.get(uid, 0) > time.time():
-                reward = int(reward * 1.05)
-            add_coins(uid, reward)
-            bot.reply_to(message, f"🎉 ПОБЕДА! Число {secret}. +{reward} 🪙", parse_mode="HTML")
+    active_games.pop(chat_id, None)
+    owner_id = game.get("owner")
+    if owner_id:
+        add_coins(owner_id, -GUESS_PENALTY)
+        add_log("guess", f"Штраф за просрочку {get_display_name(owner_id)}: -{GUESS_PENALTY} 🪙", None)
+        try:
+            bot.send_message(
+                chat_id,
+                f"⏰ <b>ВРЕМЯ ВЫШЛО!</b>\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"🎲 Число было: <b>{game['secret']}</b>\n"
+                f"💸 Штраф: −{GUESS_PENALTY} 🪙\n"
+                f"👤 {html.escape(get_display_name(owner_id))}, баланс: {get_user_coins(owner_id)} 🪙",
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
 
 
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
@@ -1258,13 +1720,119 @@ def start_guess(message):
     chat = message.chat.id
     if chat in active_games:
         return bot.reply_to(message, "⚠️ Игра уже идёт.")
-    active_games[chat] = random.randint(1, 100)
-    bot.reply_to(message, "🎲 УГАДАЙ ЧИСЛО\nОт 1 до 100. За победу +10 монет!", parse_mode="HTML")
+    secret = random.randint(1, 100)
+    active_games[chat] = {"secret": secret, "owner": message.from_user.id,
+                          "end": time.time() + GUESS_TIME}
+    Thread(target=_guess_timeout, args=(chat,), daemon=True).start()
+    bot.reply_to(
+        message,
+        "🎲 <b>УГАДАЙ ЧИСЛО</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Диапазон: <b>1–100</b>\n"
+        f"⏱ Время: <b>{GUESS_TIME} сек</b>\n"
+        f"🏆 Награда: <b>+10 🪙</b>\n"
+        f"💸 Штраф за просрочку: <b>−{GUESS_PENALTY} 🪙</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Пишите числа в чат:",
+        parse_mode="HTML",
+    )
+
+
+@bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text and m.text.isdigit())
+def numeric_games(message):
+    if test_mode(message.chat.id) or sleep_mode or maintenance_mode:
+        return
+    uid = message.from_user.id
+    guess = int(message.text)
+
+    game = active_casino_games.get(uid)
+    if game and game.get("type") == "num" and game.get("chat_id") == message.chat.id:
+        if not 1 <= guess <= 30:
+            return bot.reply_to(message, "Число от 1 до 30.")
+        game["attempts"] -= 1
+        secret = game["secret"]
+        bet = game["bet"]
+        if guess == secret:
+            won = win_payout(uid, bet, 2)
+            active_casino_games.pop(uid, None)
+            bot.reply_to(message, f"🎉 Угадали {secret}! +{won} 🪙\n💰 Баланс: {get_user_coins(uid)} 🪙")
+        elif game["attempts"] <= 0:
+            active_casino_games.pop(uid, None)
+            bot.reply_to(message, f"Попытки закончились. Число: {secret}.\n💰 Баланс: {get_user_coins(uid)} 🪙")
+        else:
+            hint = "больше" if secret > guess else "меньше"
+            bot.reply_to(message, f"Число {hint} {guess}. Осталось: {game['attempts']}")
+        return
+
+    game = active_games.get(message.chat.id)
+    if not game:
+        return
+    secret = game["secret"]
+    if time.time() > game["end"]:
+        return
+    if guess < secret:
+        bot.reply_to(message, f"📉 Больше, чем {guess}.")
+    elif guess > secret:
+        bot.reply_to(message, f"📈 Меньше, чем {guess}.")
+    else:
+        active_games.pop(message.chat.id, None)
+        register_user(message.from_user)
+        reward = 10 * (2 if coin_multiplier_until.get(uid, 0) > time.time() else 1)
+        if vip_until.get(uid, 0) > time.time():
+            reward = int(reward * 1.05)
+        add_coins(uid, reward)
+        bot.reply_to(message, f"🎉 ПОБЕДА! Число {secret}. +{reward} 🪙\n💰 Баланс: {get_user_coins(uid)} 🪙",
+                     parse_mode="HTML")
 
 
 # ==================================================
 # МАГАЗИН
 # ==================================================
+def shop_item_info(uid, item):
+    lvl = casino_boost_lvl.get(uid, 0)
+    prices = [1000, 2000, 5000, 10000, 100000]
+    infos = {
+        "boost": (
+            "🎰 <b>БУСТ КАЗИНО</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+            "Улучшает шансы во всех играх казино.\n\n"
+            f"📈 Ваш уровень: <b>{lvl}</b> / 5\n"
+            f"💵 Цена следующего: <b>{prices[lvl] if lvl < 5 else '—'}</b> 🪙\n"
+            "✨ Каждый уровень: +2% к шансам (до +10%)"
+        ),
+        "mult": (
+            "💰 <b>МНОЖИТЕЛЬ МОНЕТ</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+            "Удваивает награды на 1 час.\n\n"
+            "💵 Цена: <b>2000</b> 🪙\n⏱ Длительность: 1 час\n"
+            "🎁 Суммируется с VIP-бонусом"
+        ),
+        "chest": (
+            "🎁 <b>СУНДУК УДАЧИ</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+            "Внутри случайный приз.\n\n"
+            "💵 Цена: <b>300</b> 🪙\n"
+            "🎲 Дроп: 0 / 200 / 1000 / 3000 / 10000 🪙\n"
+            "🍀 Шансы: 0–30% / 30–60% / 60–85% / 85–97% / 97–100%"
+        ),
+        "vip": (
+            "⭐ <b>VIP НА 7 ДНЕЙ</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+            "Премиум-статус игрока.\n\n"
+            "💵 Цена: <b>10000</b> 🪙\n"
+            "✨ +5% к выигрышам\n⭐ Звезда в топе\n⏱ 7 дней"
+        ),
+        "freebet": (
+            "🎟 <b>БЕСПЛАТНАЯ СТАВКА</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+            "Одна игра без списания ставки.\n\n"
+            "💵 Цена: <b>1500</b> 🪙\n"
+            f"🎁 Кол-во у вас: <b>{free_bets.get(uid, 0)}</b> шт."
+        ),
+        "empire": (
+            "👑 <b>СВЕРХДЕРЖАВА</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+            "Шуточный товар для олигархов.\n\n"
+            "💵 Цена: <b>99 999 999 999</b> 🪙"
+        ),
+    }
+    return infos.get(item)
+
+
 @bot.callback_query_handler(func=lambda c: c.data.startswith("shop_info_"))
 def shop_info(call):
     uid = call.from_user.id
@@ -1272,30 +1840,21 @@ def shop_info(call):
     if test_mode(call.message.chat.id):
         return bot.answer_callback_query(call.id, "🧪 Магазин отключён в тестовом режиме.", show_alert=True)
     bot.answer_callback_query(call.id)
-    lvl = casino_boost_lvl.get(uid, 0)
-    prices = [1000, 2000, 5000, 10000, 100000]
-    info = {
-        "boost": f"🎰 БУСТ\nУровень: {lvl}\nУлучшает шанс в казино.\nЦена следующего: "
-                 f"{prices[lvl] if lvl < 5 else 'Максимум'}",
-        "mult": "💰 МНОЖИТЕЛЬ МОНЕТ\nУдваивает награды на 1 час. Цена: 2000",
-        "chest": "🎁 СУНДУК\nПриз от 0 до 10000 монет. Цена: 300",
-        "vip": "⭐ VIP 7 ДНЕЙ\n+5% к выигрышам, звезда в топе. Цена: 10000",
-        "freebet": "🎟 БЕСПЛАТНАЯ СТАВКА\nОдна игра казино без списания ставки. Цена: 1500",
-        "empire": "👑 СВЕРХДЕРЖАВА\nЦена: 99 999 999 999 (шуточный товар)",
-    }
-    if item not in info:
+    info = shop_item_info(uid, item)
+    if not info:
         return
-    k = types.InlineKeyboardMarkup()
-    k.add(types.InlineKeyboardButton("💳 Купить", callback_data=f"shop_buy_{item}"),
-          types.InlineKeyboardButton("❌ Закрыть", callback_data="shop_cancel"))
-    bot.send_message(call.message.chat.id, info[item], parse_mode="HTML", reply_markup=k)
+    k = types.InlineKeyboardMarkup(row_width=1)
+    k.add(types.InlineKeyboardButton("💳 Купить", callback_data=f"shop_buy_{item}"))
+    k.add(types.InlineKeyboardButton("❌ Отмена", callback_data="shop_cancel"))
+    # Отправляем В ТОТ ЖЕ ЧАТ, откуда вызвали магазин
+    bot.send_message(call.message.chat.id, info, parse_mode="HTML", reply_markup=k)
 
 
-@bot.callback_query_handler(func=lambda c: c.data.startswith("shop_"))
+@bot.callback_query_handler(func=lambda c: c.data.startswith("shop_") and not c.data.startswith("shop_info_"))
 def shop_buy(call):
     uid, chat = call.from_user.id, call.message.chat.id
     if call.data == "shop_cancel":
-        bot.answer_callback_query(call.id)
+        bot.answer_callback_query(call.id, "Отменено.")
         try:
             bot.delete_message(chat, call.message.message_id)
         except Exception:
@@ -1352,7 +1911,7 @@ def shop_buy(call):
         if coins < price:
             return bot.answer_callback_query(call.id, "Недостаточно монет 😂", show_alert=True)
         add_coins(uid, -price)
-        res = f"👑 {get_display_name(uid)} приобрёл сверхдержаву (шуточный товар)!"
+        res = f"👑 {get_display_name(uid)} приобрёл сверхдержаву!"
     else:
         return
 
@@ -1399,13 +1958,16 @@ def admin_action_text(message):
         return
 
     rolemap = {
-        "role_add": (admins_list, "Админ", True), "role_del": (admins_list, "Админ", False),
-        "tech_add": (techs_list, "Техотдел", True), "tech_del": (techs_list, "Техотдел", False),
-        "chief_add": (chiefs_list, "Главный", True), "chief_del": (chiefs_list, "Главный", False),
+        "role_add": (admins_list, "🛡 Админ", True),
+        "role_del": (admins_list, "🛡 Админ", False),
+        "tech_add": (techs_list, "🖥 Техотдел", True),
+        "tech_del": (techs_list, "🖥 Техотдел", False),
+        "chief_add": (chiefs_list, "👑 Главный", True),
+        "chief_del": (chiefs_list, "👑 Главный", False),
     }
     if action in rolemap:
         if not can_manage_staff(uid):
-            return bot.send_message(uid, "⛔ Нет прав.")
+            return bot.send_message(uid, deny_text("owner", "chief"), parse_mode="HTML")
         target = find_user(text)
         if not target:
             return bot.send_message(uid, "❌ Не найден. Пользователь должен ранее взаимодействовать с ботом.")
@@ -1418,8 +1980,23 @@ def admin_action_text(message):
             lst.discard(target)
         waiting_for_admin_action.pop(uid, None)
         save_data()
-        add_log("staff", f"{title} {'выдан' if add else 'снят'} {target}", uid)
-        bot.send_message(uid, f"✅ {title} {'выдан' if add else 'снят'}: {target}")
+        add_log("staff", f"{title} {'выдан' if add else 'снят'} {get_display_name(target)}", uid)
+        bot.send_message(uid, f"✅ {title} {'выдан' if add else 'снят'}: {get_display_name(target)}")
+        if add:
+            try:
+                bot.send_message(
+                    target,
+                    f"🎉 <b>ПОЗДРАВЛЯЕМ!</b>\n"
+                    f"━━━━━━━━━━━━━━━━━━━━\n"
+                    f"Вам выдана роль <b>{title}</b>.\n\n"
+                    f"👤 Выдал: {html.escape(get_display_name(uid))}\n"
+                    f"🕒 {current_time()} МСК\n"
+                    f"━━━━━━━━━━━━━━━━━━━━\n"
+                    f"Добро пожаловать в команду! ✨",
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
         admin_menu(uid)
         return
 
@@ -1477,6 +2054,26 @@ def admin_action_text(message):
         waiting_for_admin_action.pop(uid, None)
         show_logs(uid, search_id=target)
         return
+    if action == "admin_idea":
+        waiting_for_admin_action.pop(uid, None)
+        try:
+            bot.send_message(
+                ADMIN_CHAT_ID,
+                f"💡 <b>ИДЕЯ ОТ АДМИНИСТРАЦИИ</b>\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"{html.escape(text)}\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"👤 {html.escape(get_display_name(uid))}\n"
+                f"🏷 {get_role(uid)}\n"
+                f"🕒 {current_time()} МСК",
+                parse_mode="HTML",
+                message_thread_id=COMPLAINTS_TOPIC_ID,
+            )
+            bot.send_message(uid, "✅ Идея отправлена администрации!")
+        except Exception as e:
+            bot.send_message(uid, f"⚠️ Не удалось отправить: {html.escape(str(e)[:150])}")
+        admin_menu(uid)
+        return
 
 
 @bot.message_handler(
@@ -1533,7 +2130,7 @@ def player_messages(message):
         return bot.send_message(uid, f"⏳ Подождите {int(PLAYER_COOLDOWN - (now - last_player_submission[uid]))} сек.")
     last_player_submission[uid] = now
     content = message.text or message.caption or "[Вложение]"
-    sender = html.escape(message.from_user.first_name or "Игрок")
+    sender = html.escape(get_display_name(uid))
     footer = f"━━━━━━━━━━━━━━━━━━━━\n👤 {sender}\n🆔 {uid}\n🕒 {message_time(message)}"
     add_message_log(f"{category} от {uid}: {content[:200]}")
     try:
@@ -1566,9 +2163,9 @@ def admin_group_reply(message):
     if sleep_mode or not message.reply_to_message or not has_full_access(message.from_user.id):
         return
     original = message.reply_to_message.text or message.reply_to_message.caption or ""
-    match = re.search(r"(?:🆔\s*|ID:\s*)(\d+)", original)
+    match = re.search(r"🆔\s*(\d+)", original)
     if not match:
-        return bot.reply_to(message, "ℹ️ Ответьте именно на сообщение-футер обращения, где указан ID игрока.")
+        return bot.reply_to(message, "ℹ️ Ответьте на футер обращения (там есть 🆔).")
     target = int(match.group(1))
     try:
         bot.copy_message(target, message.chat.id, message.message_id)
@@ -1586,11 +2183,11 @@ def callbacks(call):
     uid, data = call.from_user.id, call.data
     register_user(call.from_user)
     if sleep_mode and uid != OWNER_ID:
-        return bot.answer_callback_query(call.id, "Спящий режим.", show_alert=True)
+        return bot.answer_callback_query(call.id, "💤 Спящий режим.", show_alert=True)
 
     player_btn = {"player_complaint": "ЖАЛОБА", "player_question": "ВОПРОС", "player_idea": "ИДЕЯ"}
     if data in player_btn or data in ("player_staff", "player_rules"):
-        if has_full_access(uid) and data != "player_staff":
+        if has_full_access(uid) and data not in ("player_staff",):
             return bot.answer_callback_query(call.id, "Только для игроков.", show_alert=True)
         bot.answer_callback_query(call.id)
         if data == "player_staff":
@@ -1599,10 +2196,11 @@ def callbacks(call):
             return bot.send_message(uid, get_player_rules() or "Правила удалены.",
                                     parse_mode="HTML", reply_markup=player_keyboard())
         waiting_for_player_action[uid] = player_btn[data]
-        return bot.send_message(uid, "Отправьте сообщение/вложение.", reply_markup=types.ForceReply())
+        return bot.send_message(uid, "📩 Отправьте сообщение/вложение.", reply_markup=types.ForceReply())
 
     if not has_full_access(uid):
-        return bot.answer_callback_query(call.id, "⛔ Нет доступа.", show_alert=True)
+        return bot.answer_callback_query(call.id, deny_text("owner", "chief", "admin", "tech"),
+                                         show_alert=True)
     bot.answer_callback_query(call.id)
 
     if data == "admin_home":
@@ -1610,61 +2208,62 @@ def callbacks(call):
 
     if data == "status_edit":
         if not can_edit_status(uid):
-            return
+            return bot.send_message(uid, deny_text("owner", "chief", "tech"), parse_mode="HTML")
         waiting_for_admin_action[uid] = "edit_status"
         return bot.send_message(uid, "Отправьте текст статуса.", reply_markup=types.ForceReply())
 
     if data == "section_settings":
         if not can_manage_maintenance(uid):
-            return
-        return bot.send_message(uid, "🛠 НАСТРОЙКИ", reply_markup=settings_keyboard())
+            return bot.send_message(uid, deny_text("owner", "chief", "tech"), parse_mode="HTML")
+        return bot.send_message(uid, "🛠 <b>НАСТРОЙКИ</b>", parse_mode="HTML", reply_markup=settings_keyboard())
 
     if data in ("maintenance_toggle", "sleep_toggle", "moderation_toggle"):
         if not can_manage_maintenance(uid):
-            return
+            return bot.send_message(uid, deny_text("owner", "chief", "tech"), parse_mode="HTML")
         if data == "maintenance_toggle":
             maintenance_mode = not maintenance_mode
-            label, state = "Тех.работы", maintenance_mode
+            label, state = "🛠 Тех.работы", maintenance_mode
         elif data == "sleep_toggle":
             sleep_mode = not sleep_mode
-            label, state = "Сон", sleep_mode
+            label, state = "💤 Сон", sleep_mode
         else:
             moderation_enabled = not moderation_enabled
-            label, state = "Модерация", moderation_enabled
+            label, state = "⚖️ Модерация", moderation_enabled
         save_data()
-        return bot.send_message(uid, f"{label}: {'ВКЛ' if state else 'ВЫКЛ'}", reply_markup=settings_keyboard())
+        return bot.send_message(uid, f"{label}: {'🔴 ВКЛ' if state else '🟢 ВЫКЛ'}",
+                                reply_markup=settings_keyboard())
 
     if data == "games_toggle":
         if not can_manage_maintenance(uid):
-            return
-        return bot.send_message(uid, "🎮 ИГРЫ", reply_markup=games_keyboard())
+            return bot.send_message(uid, deny_text("owner", "chief", "tech"), parse_mode="HTML")
+        return bot.send_message(uid, "🎮 <b>ИГРЫ</b>", parse_mode="HTML", reply_markup=games_keyboard())
 
     if data in ("games_enable_toggle", "casino_enable_toggle"):
         if not can_manage_maintenance(uid):
-            return
+            return bot.send_message(uid, deny_text("owner", "chief", "tech"), parse_mode="HTML")
         if data == "games_enable_toggle":
             games_enabled = not games_enabled
         else:
             casino_enabled = not casino_enabled
         save_data()
-        return bot.send_message(uid, "Настройка изменена.", reply_markup=games_keyboard())
+        return bot.send_message(uid, "✅ Настройка изменена.", reply_markup=games_keyboard())
 
     if data == "section_staff":
         if not can_manage_staff(uid):
-            return
-        return bot.send_message(uid, "👥 ПЕРСОНАЛ", reply_markup=staff_keyboard())
+            return bot.send_message(uid, deny_text("owner", "chief"), parse_mode="HTML")
+        return bot.send_message(uid, "👥 <b>ПЕРСОНАЛ</b>", parse_mode="HTML", reply_markup=staff_keyboard())
 
     if data == "show_staff":
         return show_staff(uid, admin=True)
 
     if data in ("role_add", "role_del", "tech_add", "tech_del", "chief_add", "chief_del"):
         if not can_manage_staff(uid):
-            return
+            return bot.send_message(uid, deny_text("owner", "chief"), parse_mode="HTML")
         waiting_for_admin_action[uid] = data
-        return bot.send_message(uid, "Введите ID или @username.", reply_markup=types.ForceReply())
+        return bot.send_message(uid, "Введите @username или ID.", reply_markup=types.ForceReply())
 
     if data == "section_logs":
-        return bot.send_message(uid, "📨 ЖУРНАЛЫ", reply_markup=logs_keyboard())
+        return bot.send_message(uid, "📨 <b>ЖУРНАЛЫ</b>", parse_mode="HTML", reply_markup=logs_keyboard())
 
     if data == "logs_actions":
         return show_logs(uid)
@@ -1676,24 +2275,30 @@ def callbacks(call):
 
     if data == "section_restrictions":
         if not can_manage_restrictions(uid):
-            return
-        return bot.send_message(uid, "🔇 ОГРАНИЧЕНИЯ", reply_markup=restrictions_keyboard())
+            return bot.send_message(uid, deny_text("owner", "chief", "admin"), parse_mode="HTML")
+        return bot.send_message(uid, "🔇 <b>ОГРАНИЧЕНИЯ</b>", parse_mode="HTML",
+                                reply_markup=restrictions_keyboard())
     if data == "restriction_list":
         return show_restrictions(uid)
     if data == "restriction_add":
         if not can_manage_restrictions(uid):
-            return
+            return bot.send_message(uid, deny_text("owner", "chief", "admin"), parse_mode="HTML")
         waiting_for_admin_action[uid] = "restriction_add_id"
         return bot.send_message(uid, "Введите ID:", reply_markup=types.ForceReply())
     if data == "restriction_remove":
         if not can_manage_restrictions(uid):
-            return
+            return bot.send_message(uid, deny_text("owner", "chief", "admin"), parse_mode="HTML")
         waiting_for_admin_action[uid] = "restriction_remove"
         return bot.send_message(uid, "ID для снятия:", reply_markup=types.ForceReply())
 
+    if data == "admin_idea_submit":
+        waiting_for_admin_action[uid] = "admin_idea"
+        return bot.send_message(uid, "💡 Напишите вашу идею для бота (текстом).",
+                                reply_markup=types.ForceReply())
+
     if data == "player_rules_admin":
         if not can_edit_rules(uid):
-            return
+            return bot.send_message(uid, deny_text("owner", "chief", "tech"), parse_mode="HTML")
         k = types.InlineKeyboardMarkup()
         k.add(types.InlineKeyboardButton("✏️ Изменить", callback_data="rules_edit"),
               types.InlineKeyboardButton("🗑 Удалить", callback_data="rules_delete_confirm"))
@@ -1704,26 +2309,38 @@ def callbacks(call):
 
     if data == "admin_rules":
         if not can_edit_rules(uid):
-            return
+            return bot.send_message(uid, deny_text("owner", "chief", "tech"), parse_mode="HTML")
         return bot.send_message(uid, ADMIN_RULES, parse_mode="HTML")
 
     if data == "rules_edit":
         if not can_edit_rules(uid):
-            return
+            return bot.send_message(uid, deny_text("owner", "chief", "tech"), parse_mode="HTML")
         waiting_for_admin_action[uid] = "edit_rules"
         return bot.send_message(uid, "Отправьте текст правил.", reply_markup=types.ForceReply())
 
     if data == "rules_restore":
         if not can_edit_rules(uid):
-            return
+            return bot.send_message(uid, deny_text("owner", "chief", "tech"), parse_mode="HTML")
         save_player_rules(DEFAULT_PLAYER_RULES)
         return bot.send_message(uid, "♻️ Стандартные правила восстановлены.")
 
     if data == "rules_delete_confirm":
         if not can_edit_rules(uid):
-            return
+            return bot.send_message(uid, deny_text("owner", "chief", "tech"), parse_mode="HTML")
         save_player_rules("")
         return bot.send_message(uid, "🗑 Правила удалены.")
+
+
+# ==================================================
+# ФОНОВЫЙ ПРОЦЕСС ДОЛГОВ
+# ==================================================
+def _debts_worker():
+    while True:
+        try:
+            process_debts()
+        except Exception as e:
+            print("debt worker:", e)
+        time.sleep(60)
 
 
 # ==================================================
@@ -1734,5 +2351,6 @@ if __name__ == "__main__":
     import logging
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     Thread(target=run_web, daemon=True).start()
+    Thread(target=_debts_worker, daemon=True).start()
     print("🤖 Бот запущен | База загружена | Веб-сервер активен")
     bot.infinity_polling(timeout=10, long_polling_timeout=5, skip_pending=True)
