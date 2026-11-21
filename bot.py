@@ -317,6 +317,7 @@ def get_role(uid):
 def register_user(user):
     if not user:
         return
+    # Сохраняем всегда актуальный username и name
     users[str(user.id)] = {
         "id": user.id,
         "name": user.first_name or "Игрок",
@@ -331,7 +332,7 @@ def get_name(uid):
 
 
 def get_username(uid):
-    if uid in FORCED_NAMES: return ""
+    if uid in FORCED_NAMES: return FORCED_NAMES[uid] if "@" in FORCED_NAMES[uid] else ""
     u = users.get(str(uid), {}).get("username", "")
     return "@" + u if u else ""
 
@@ -343,7 +344,8 @@ def get_display_name(uid):
     uname = d.get("username", "")
     if uname:
         return "@" + uname
-    return d.get("name") or "Неизвестный"
+    # Если юзернейма нет, берем имя, если нет и имени, пишем Игрок
+    return d.get("name") or "Игрок"
 
 
 def find_user(val):
@@ -1356,6 +1358,7 @@ def casino_finish(call, uid, text):
     active_casino_games.pop(uid, None)
     active_mines.pop(uid, None)
     active_roulette.pop(uid, None)
+    pending_bets.pop(uid, None)
     try:
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, parse_mode="HTML")
     except Exception:
@@ -1369,8 +1372,11 @@ def casino_finish(call, uid, text):
 def casino_callbacks(call):
     uid = call.from_user.id
     data = call.data
-    game = pending_bets.get(uid)
+    
+    # Ищем игру во всех возможных местах
+    game = pending_bets.get(uid) or active_casino_games.get(uid)
 
+    # --- ИНФО ОБ ИГРЕ ---
     if data.startswith("cas_info_"):
         bot.answer_callback_query(call.id)
         if not game:
@@ -1437,6 +1443,7 @@ def casino_callbacks(call):
             print("cas_info_ fail:", e)
         return
 
+    # --- НАЗАД К ИГРАМ ---
     if data == "cas_back":
         bot.answer_callback_query(call.id)
         if not game:
@@ -1451,10 +1458,12 @@ def casino_callbacks(call):
             pass
         return
 
+    # --- РУЛЕТКА ---
     if data.startswith("cas_roul_") or data == "cas_roul_shoot":
         bot.answer_callback_query(call.id)
         return _roulette_callback(uid, data, call)
 
+    # --- ЗАПУСК ИГРЫ (cas_play_*) ---
     if not game:
         return bot.answer_callback_query(call.id, "Игра завершена. Начните: казино [ставка]", show_alert=True)
     if game.get("chat_id") != call.message.chat.id:
@@ -1466,6 +1475,12 @@ def casino_callbacks(call):
     chat_id = call.message.chat.id
     msg_id = call.message.message_id
 
+    # Перемещаем из pending_bets в active_casino_games при запуске
+    if uid in pending_bets:
+        active_casino_games[uid] = pending_bets.pop(uid)
+        game = active_casino_games[uid]
+
+    # --- МОНЕТКА ---
     if data == "cas_play_coin":
         k = types.InlineKeyboardMarkup(row_width=2)
         k.add(types.InlineKeyboardButton("🦅 Орёл (x2)", callback_data="cas_coin_eagle"),
@@ -1482,6 +1497,68 @@ def casino_callbacks(call):
             pass
         return
 
+    # --- КУБИКИ ---
+    if data == "cas_play_dice":
+        d1, d2 = random.randint(1, 6), random.randint(1, 6)
+        total = d1 + d2
+        rerolled = False
+        if total <= 7 and random.random() < boost:
+            d1, d2 = random.randint(1, 6), random.randint(1, 6)
+            total = d1 + d2
+            rerolled = True
+        won = win_payout(uid, bet, 2) if total > 7 else 0
+        lines = [
+            f"🎲 Кубик 1: {d1}", f"🎲 Кубик 2: {d2}", f"➕ Сумма: {total}",
+            f"🎯 Условие: {'✅ выполнено' if total > 7 else '❌ не выполнено'} (нужно > 7)",
+        ]
+        extra = "🎰 Сработал буст — переброс!" if rerolled else ""
+        return casino_finish(call, uid, result_text("🎲 <b>КУБИКИ — РЕЗУЛЬТАТ</b>", bet, lines,
+                                                    won, get_user_coins(uid), extra))
+
+    # --- УГАДАЙ ЧИСЛО ---
+    if data == "cas_play_num":
+        secret = random.randint(1, 30)
+        game["game_type"] = "num"
+        game["secret"] = secret
+        game["attempts"] = 5
+        game["chat_id"] = chat_id
+        try:
+            bot.edit_message_text(
+                "🔢 <b>УГАДАЙ ЧИСЛО</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+                f"💰 Ставка: {bet} 🪙\n🎯 Диапазон: 1–30\n"
+                f"🔁 Попыток: 5\n🏆 Выигрыш: x2\n"
+                "━━━━━━━━━━━━━━━━━━━━\n💬 Напишите число прямо в чат:",
+                chat_id, msg_id, parse_mode="HTML",
+            )
+        except Exception:
+            pass
+        return
+
+    # --- РУЛЕТКА ---
+    if data == "cas_play_roulette":
+        active_roulette[uid] = {
+            "bet": bet,
+            "bullets": 1,
+            "chat_id": chat_id,
+            "msg_id": msg_id,
+            "free": game.get("free", False),
+        }
+        active_casino_games.pop(uid, None)
+        return roulette_render(uid)
+
+    # --- МИНЫ ---
+    if data == "cas_play_mines":
+        game["game_type"] = "mines"
+        game["opened"] = []
+        mine_count = max(3, 5 - min(casino_boost_lvl.get(uid, 0) // 2, 2))
+        game["mines"] = random.sample(range(25), mine_count)
+        game["win_sum"] = 0
+        active_mines[uid] = game
+        active_casino_games.pop(uid, None)
+        draw_mines(chat_id, msg_id, uid)
+        return
+
+    # --- ВЫБОР СТОРОНЫ МОНЕТКИ ---
     if data.startswith("cas_coin_"):
         choice = data.split("_")[-1]
         edge_chance = max(0.22 + boost, 0.10)
@@ -1500,65 +1577,6 @@ def casino_callbacks(call):
             won, get_user_coins(uid),
         )
         return casino_finish(call, uid, text)
-
-    if data == "cas_play_dice":
-        d1, d2 = random.randint(1, 6), random.randint(1, 6)
-        total = d1 + d2
-        rerolled = False
-        if total <= 7 and random.random() < boost:
-            d1, d2 = random.randint(1, 6), random.randint(1, 6)
-            total = d1 + d2
-            rerolled = True
-        won = win_payout(uid, bet, 2) if total > 7 else 0
-        lines = [
-            f"🎲 Кубик 1: {d1}", f"🎲 Кубик 2: {d2}", f"➕ Сумма: {total}",
-            f"🎯 Условие: {'✅ выполнено' if total > 7 else '❌ не выполнено'} (нужно > 7)",
-        ]
-        extra = "🎰 Сработал буст — переброс!" if rerolled else ""
-        return casino_finish(call, uid, result_text("🎲 <b>КУБИКИ — РЕЗУЛЬТАТ</b>", bet, lines,
-                                                    won, get_user_coins(uid), extra))
-
-    if data == "cas_play_num":
-        secret = random.randint(1, 30)
-        game["game_type"] = "num"
-        game["secret"] = secret
-        game["attempts"] = 5
-        game["chat_id"] = chat_id
-        active_casino_games[uid] = game
-        pending_bets.pop(uid, None)
-        try:
-            bot.edit_message_text(
-                "🔢 <b>УГАДАЙ ЧИСЛО</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-                f"💰 Ставка: {bet} 🪙\n🎯 Диапазон: 1–30\n"
-                f"🔁 Попыток: 5\n🏆 Выигрыш: x2\n"
-                "━━━━━━━━━━━━━━━━━━━━\n💬 Напишите число прямо в чат:",
-                chat_id, msg_id, parse_mode="HTML",
-            )
-        except Exception:
-            pass
-        return
-
-    if data == "cas_play_roulette":
-        active_roulette[uid] = {
-            "bet": bet,
-            "bullets": 1,
-            "chat_id": chat_id,
-            "msg_id": msg_id,
-            "free": game.get("free", False),
-        }
-        pending_bets.pop(uid, None)
-        return roulette_render(uid)
-
-    if data == "cas_play_mines":
-        game["game_type"] = "mines"
-        game["opened"] = []
-        mine_count = max(3, 5 - min(casino_boost_lvl.get(uid, 0) // 2, 2))
-        game["mines"] = random.sample(range(25), mine_count)
-        game["win_sum"] = 0
-        active_mines[uid] = game
-        pending_bets.pop(uid, None)
-        draw_mines(chat_id, msg_id, uid)
-        return
 
 
 def _roulette_callback(uid, data, call):
