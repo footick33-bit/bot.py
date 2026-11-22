@@ -33,13 +33,15 @@ FORCED_NAMES = {
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 PLAYER_COOLDOWN = 60
 CASINO_COOLDOWN = 10
-GUESS_TIME = 40 # 40 секунд для игры в чате
+GUESS_TIME = 40
 GUESS_PENALTY = 10
 DEBT_HOURS = 12
 DEBT_MULT = 38
 DEBT_MAX = 3000
 DEBT_MIN = 50
 DEBT_COOLDOWN = 24 * 3600
+
+DOCS_LINK = "https://docs.google.com/document/d/1vTRD_L5dsLxm2nseVOIj_24jqa75rPYLALlOH3ku4os/edit?usp=drivesdk"
 
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
@@ -689,40 +691,19 @@ def group_commands(message):
     txt = (
         "🤖 <b>КОМАНДЫ БОТА</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "🎮 <b>ИГРОВЫЕ (ДЛЯ ВСЕХ)</b>\n"
-        "<code>баланс</code> — посмотреть свои монеты и бусты\n"
-        "<code>лидеры</code> — топ игроков по монетам\n"
-        "<code>магазин</code> — купить бусты и VIP\n"
-        "<code>угадай</code> — игра на угадывание числа (40 сек)\n"
-        "<code>казино [ставка]</code> — сыграть в казино\n"
-        "<code>передать [сумма]</code> — перевод монет (ответом на игрока)\n"
-        "<code>долг [сумма]</code> — взять кредит\n"
-        "<code>вернуть долг</code> — погасить кредит\n"
-        "<code>мои долги</code> — проверить статус кредита\n"
-        "👤 <b>ИНФОРМАЦИЯ</b>\n"
-        "<code>my warns</code> — мои предупреждения\n"
-        "<code>статус</code> — статус сервера\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "🛡 <b>АДМИНСКИЕ (ОТВЕТОМ НА СООБЩЕНИЕ)</b>\n"
-        "<code>warn [причина]</code> — выдать предупреждение\n"
-        "<code>unwarn</code> — снять предупреждения\n"
-        "<code>warns @ник</code> — посмотреть варны\n"
-        "<code>mute [время] [причина]</code> — замутить\n"
-        "<code>unmute</code> — снять мут\n"
-        "<code>кик</code> — исключить из чата\n"
-        "<code>бан [время] [причина]</code> — забанить\n"
-        "<code>разбан</code> — разбанить\n"
-        "<code>выдать 100</code> — выдать монеты\n"
-        "<code>отобрать 100</code> — забрать монеты\n"
-        "<code>отобрать все</code> — обнулить баланс\n"
-        "<code>тест / -тест</code> — тест-режим (техотдел)\n"
-        "ℹ️ <i>Обращения, жалобы, идеи, панель — в ЛС бота.</i>"
+        "📚 <b>Все подробные гайды, команды и правила</b> теперь находятся на нашем официальном сайте!\n\n"
+        "👇 Нажми на кнопку ниже, чтобы открыть."
     )
+    
     k = types.InlineKeyboardMarkup()
+    k.add(types.InlineKeyboardButton("📖 Открыть гайд по командам", url=DOCS_LINK))
     try:
-        k.add(types.InlineKeyboardButton("📩 Открыть ЛС бота", url=f"https://t.me/{bot.get_me().username}"))
+        bot_info = bot.get_me()
+        if bot_info and bot_info.username:
+            k.add(types.InlineKeyboardButton("📩 Открыть ЛС бота", url=f"https://t.me/{bot_info.username}"))
     except Exception:
         pass
+        
     bot.reply_to(message, txt, parse_mode="HTML", reply_markup=k)
 
 
