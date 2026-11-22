@@ -75,14 +75,14 @@ admins_list.update(FORCED_ADMINS)
 techs_list.update(FORCED_TECHS)
 
 # ==================================================
-# ФРАЗЫ (Патч 4)
+# ФРАЗЫ (Патч 3.4)
 # ==================================================
 MAINTENANCE_PHRASES = [
-    "🔧 Сервер ушёл в мастерскую — скоро вернётся!",
-    "🛠 Техотдел проводит плановые работы, ожидайте.",
-    "⚙️ Внутри что-то шуршит? Мы уже разбираемся — тех.перерыв.",
-    "🧰 Специалисты техотдела на объекте. Скоро всё заработает.",
-    "🚧 На этом участке идут ремонтные работы. Держитесь рядом.",
+    "🔧 Техобслуживание сервера. Скоро вернёмся!",
+    "🛠 Техотдел проводит плановые работы.",
+    "⚙️ Идёт техобслуживание, пожалуйста, ожидайте.",
+    "🚧 Техотдел устраняет неполадки. Скоро всё заработает.",
+    "🧰 Сервер на техобслуживании. Спасибо за терпение.",
 ]
 SLEEP_PHRASES = [
     "💤 Бот ушёл в спящий режим. Разбудим по первому требованию.",
@@ -333,14 +333,18 @@ def get_username(uid):
 
 
 def get_display_name(uid):
-    if int(uid) in FORCED_NAMES:
-        return FORCED_NAMES[int(uid)]
+    # Патч 3.1
+    uid = int(uid)
+    if uid in FORCED_NAMES:
+        return FORCED_NAMES[uid]
     d = users.get(str(uid), {})
-    uname = d.get("username", "")
-    if uname:
-        return "@" + uname
-    # Патч 1: если нет юзернейма, выводим имя, если и его нет - "Игрок"
-    return d.get("name") or "Игрок"
+    username = d.get("username", "")
+    if username:
+        return "@" + username
+    name = d.get("name")
+    if name:
+        return name
+    return f"Игрок {uid}"
 
 
 def find_user(val):
@@ -412,7 +416,7 @@ def show_restrictions(uid):
 
 def get_status_text():
     if server_status: return server_status
-    if maintenance_mode: return "🔧 Технические работы"
+    if maintenance_mode: return "🔧 Техобслуживание"
     if sleep_mode: return "💤 Спящий режим"
     return "🟢 Сервер работает нормально"
 
@@ -420,7 +424,7 @@ def get_status_text():
 def get_full_status():
     return (
         f"📊 <b>СТАТУС СЕРВЕРА</b>\n━━━━━━━━━━━━━━━━━━━━\n{html.escape(get_status_text())}\n\n"
-        f"🛠 Тех.работы: {'🔴 ВКЛ' if maintenance_mode else '🟢 ВЫКЛ'}\n"
+        f"🛠 Техобслуживание: {'🔴 ВКЛ' if maintenance_mode else '🟢 ВЫКЛ'}\n"
         f"💤 Сон: {'🔴 ВКЛ' if sleep_mode else '🟢 ВЫКЛ'}\n"
         f"⚖️ Модерация: {'🟢 ВКЛ' if moderation_enabled else '🔴 ВЫКЛ'}\n"
         f"🎮 Игры: {'🟢 ВКЛ' if games_enabled else '🔴 ВЫКЛ'}\n"
@@ -433,7 +437,7 @@ def get_full_status():
 def get_maintenance_text():
     return (
         "━━━━━━━━━━━━━━━━━━━━━━\n"
-        "🔧 <b>ТЕХНИЧЕСКИЕ РАБОТЫ</b>\n"
+        "🔧 <b>ТЕХОБСЛУЖИВАНИЕ</b>\n"
         "━━━━━━━━━━━━━━━━━━━━━━\n\n"
         f"{pick(MAINTENANCE_PHRASES)}\n\n"
         "⏳ Попробуйте чуть позже — мы обязательно вернёмся!\n"
@@ -540,7 +544,7 @@ def restrictions_keyboard():
 def settings_keyboard():
     k = types.InlineKeyboardMarkup()
     k.add(types.InlineKeyboardButton(
-        f"🛠 Тех.работы: {'🔴 ВКЛ' if maintenance_mode else '🟢 ВЫКЛ'}",
+        f"🛠 Техобслуживание: {'🔴 ВКЛ' if maintenance_mode else '🟢 ВЫКЛ'}",
         callback_data="maintenance_toggle"))
     k.add(types.InlineKeyboardButton(
         f"💤 Сон: {'🔴 ВКЛ' if sleep_mode else '🟢 ВЫКЛ'}",
@@ -696,24 +700,25 @@ def group_commands(message):
     if maintenance_mode:
         return bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
 
+    # Патч 3.3
     txt = (
         "🤖 <b>КОМАНДЫ БОТА</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        "🎮 <b>ИГРОВЫЕ</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "🎮 <b>ИГРЫ</b>\n"
         "<code>баланс</code> • <code>лидеры</code> • <code>магазин</code>\n"
-        "<code>угадай</code> (1 мин, штраф −10 🪙) • <code>казино [ставка]</code>\n\n"
+        "<code>угадай</code> (1 мин, штраф −10) • <code>казино [ставка]</code>\n"
         "👤 <b>ИГРОКИ</b>\n"
         "<code>передать [сумма]</code> (ответом на игрока)\n"
-        "<code>долг</code> • <code>вернуть долг</code> • <code>мои долги</code> • <code>my warns</code>\n\n"
+        "<code>долг</code> • <code>вернуть долг</code> • <code>мои долги</code> • <code>my warns</code>\n"
         "🛡 <b>АДМИНЫ</b> (ответом на сообщение)\n"
-        "<code>Warn [причина]</code> • <code>unwarn</code> • <code>warns @ник</code>\n"
-        "<code>Mute [время] [причина]</code> • <code>unmute</code>\n"
+        "<code>warn [причина]</code> • <code>unwarn</code> • <code>warns @ник</code>\n"
+        "<code>mute [время] [причина]</code> • <code>unmute</code>\n"
         "<code>кик</code> • <code>бан [время] [причина]</code> • <code>разбан</code>\n"
         "<code>выдать 100</code> • <code>отобрать 100</code> • <code>отобрать все</code>\n"
-        "<code>тест / -тест</code> (техотдел)\n\n"
+        "<code>тест / -тест</code> (техотдел)\n"
         "ℹ️ <b>СЛУЖЕБНЫЕ</b>\n"
-        "<code>статус</code> • <code>команды</code> • <code>myrole</code>\n\n"
-        "📩 <i>Обращения, жалобы, идеи, панель — в ЛС бота.</i>"
+        "<code>статус</code> • <code>команды</code> • <code>myrole</code>\n"
+        "<i>Обращения, жалобы, идеи, панель — в ЛС бота.</i>"
     )
     k = types.InlineKeyboardMarkup()
     try:
@@ -904,8 +909,15 @@ def give_warn(message):
         return
     if not can_give_warns(message.from_user.id):
         return bot.reply_to(message, deny_text("owner", "chief", "admin"), parse_mode="HTML")
+    
+    # Патч 3.5
     if not message.reply_to_message:
-        return bot.reply_to(message, "❌ Ответьте на сообщение: <code>Warn Причина</code>", parse_mode="HTML")
+        return bot.reply_to(
+            message,
+            "⚠️ Чтобы выдать предупреждение, ответьте на сообщение пользователя командой <code>warn [причина]</code>.",
+            parse_mode="HTML"
+        )
+        
     target = message.reply_to_message.from_user
     if not target or target.is_bot:
         return
@@ -1363,7 +1375,6 @@ def casino_callbacks(call):
     uid = call.from_user.id
     data = call.data
     
-    # Получаем игру из активных или из ожидания
     game = pending_bets.get(uid) or active_casino_games.get(uid)
 
     if data.startswith("cas_info_"):
@@ -1380,6 +1391,10 @@ def casino_callbacks(call):
             return
         bet = game["bet"]
         boost = boost_bonus(uid)
+        
+        # Патч 3.2 (правильное извлечение ключа)
+        key = data[len("cas_info_"):]
+        
         infos = {
             "coin": (
                 "🪙 <b>МОНЕТКА</b>\n━━━━━━━━━━━━━━━━━━━━\n"
@@ -1419,7 +1434,6 @@ def casino_callbacks(call):
                 "💰 «Забрать» — забрать накопленное"
             ),
         }
-        key = data[8:]
         k = types.InlineKeyboardMarkup(row_width=1)
         k.add(types.InlineKeyboardButton(f"▶️ Играть (ставка {bet})", callback_data="cas_play_" + key))
         k.add(types.InlineKeyboardButton("⬅️ Назад к играм", callback_data="cas_back"))
@@ -1461,7 +1475,6 @@ def casino_callbacks(call):
     chat_id = call.message.chat.id
     msg_id = call.message.message_id
 
-    # Перенос в активные игры при запуске
     if uid in pending_bets:
         active_casino_games[uid] = pending_bets.pop(uid)
         game = active_casino_games[uid]
@@ -2281,7 +2294,7 @@ def callbacks(call):
             return bot.send_message(uid, deny_text("owner", "chief", "tech"), parse_mode="HTML")
         if data == "maintenance_toggle":
             maintenance_mode = not maintenance_mode
-            label, state = "🛠 Тех.работы", maintenance_mode
+            label, state = "🛠 Техобслуживание", maintenance_mode
         elif data == "sleep_toggle":
             sleep_mode = not sleep_mode
             label, state = "💤 Сон", sleep_mode
