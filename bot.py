@@ -33,7 +33,7 @@ FORCED_NAMES = {
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
 PLAYER_COOLDOWN = 60
 CASINO_COOLDOWN = 10
-GUESS_TIME = 60
+GUESS_TIME = 40 # 40 секунд для игры в чате
 GUESS_PENALTY = 10
 DEBT_HOURS = 12
 DEBT_MULT = 38
@@ -55,7 +55,7 @@ casino_boost_lvl, vip_until, free_bets = {}, {}, {}
 coin_multiplier_until = {}
 debts = {}
 debt_cooldowns = {}
-active_casino_games, active_mines = {}, {}
+active_casino_games = {}
 active_roulette = {}
 pending_bets = {}
 active_games = {}
@@ -573,7 +573,6 @@ def casino_games_keyboard():
           types.InlineKeyboardButton("🎲 Кубики", callback_data="cas_info_dice"))
     k.add(types.InlineKeyboardButton("🔢 Угадай число", callback_data="cas_info_num"),
           types.InlineKeyboardButton("🔫 Рулетка", callback_data="cas_info_roulette"))
-    k.add(types.InlineKeyboardButton("💣 Минное поле", callback_data="cas_info_mines"))
     return k
 
 
@@ -657,18 +656,6 @@ def start(message):
     player_menu(uid) if not has_full_access(uid) else admin_menu(uid)
 
 
-@bot.message_handler(commands=["myrole"])
-def myrole(message):
-    if sleep_mode:
-        return
-    register_user(message.from_user)
-    bot.reply_to(
-        message,
-        f"🏷 Ваша роль: {get_role(message.from_user.id)}\n👤 {html.escape(get_display_name(message.from_user.id))}",
-        parse_mode="HTML",
-    )
-
-
 # ==================================================
 # ТЕСТ-РЕЖИМ / КОМАНДЫ
 # ==================================================
@@ -706,7 +693,7 @@ def group_commands(message):
         "<code>баланс</code> — посмотреть свои монеты и бусты\n"
         "<code>лидеры</code> — топ игроков по монетам\n"
         "<code>магазин</code> — купить бусты и VIP\n"
-        "<code>угадай</code> — игра на угадывание числа (1 мин)\n"
+        "<code>угадай</code> — игра на угадывание числа (40 сек)\n"
         "<code>казино [ставка]</code> — сыграть в казино\n"
         "<code>передать [сумма]</code> — перевод монет (ответом на игрока)\n"
         "<code>долг [сумма]</code> — взять кредит\n"
@@ -714,7 +701,6 @@ def group_commands(message):
         "<code>мои долги</code> — проверить статус кредита\n"
         "👤 <b>ИНФОРМАЦИЯ</b>\n"
         "<code>my warns</code> — мои предупреждения\n"
-        "<code>myrole</code> — узнать свою роль\n"
         "<code>статус</code> — статус сервера\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "🛡 <b>АДМИНСКИЕ (ОТВЕТОМ НА СООБЩЕНИЕ)</b>\n"
@@ -1325,7 +1311,7 @@ def casino_start(message):
             message,
             f"❌ Недостаточно монет.\n💰 У вас: {get_user_coins(uid)} 🪙\n🎰 Нужно: {bet} 🪙",
         )
-    if uid in active_casino_games or uid in active_mines or uid in active_roulette or uid in pending_bets:
+    if uid in active_casino_games or uid in active_roulette or uid in pending_bets:
         return bot.reply_to(message, "⚠️ У вас уже есть активная игра. Завершите её.")
     if free:
         free_bets[uid] -= 1
@@ -1343,15 +1329,6 @@ def casino_start(message):
                  reply_markup=casino_games_keyboard())
 
 
-def check_stale_mines(uid):
-    game = active_mines.get(uid)
-    if game:
-        if time.time() - game.get("start_time", 0) > 300:
-            active_mines.pop(uid, None)
-            return True
-    return False
-
-
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text
                                   and m.text.lower().startswith("казино"))
 def cmd_casino(message):
@@ -1360,7 +1337,6 @@ def cmd_casino(message):
     if not casino_enabled:
         return bot.reply_to(message, "🎰 Казино отключено администрацией.")
     register_user(message.from_user)
-    check_stale_mines(message.from_user.id)
     casino_start(message)
 
 
@@ -1389,7 +1365,6 @@ def result_text(title, bet, lines, won=0, balance=0, extra=""):
 
 def casino_finish(call, uid, text):
     active_casino_games.pop(uid, None)
-    active_mines.pop(uid, None)
     active_roulette.pop(uid, None)
     pending_bets.pop(uid, None)
     try:
@@ -1443,7 +1418,7 @@ def casino_callbacks(call):
             "num": (
                 "🔢 <b>УГАДАЙ ЧИСЛО</b>\n━━━━━━━━━━━━━━━━━━━━\n"
                 f"💰 Ставка: {bet} 🪙\n\n"
-                "🎯 Диапазон 1–30\n🔁 Попыток: 5\n"
+                "🎯 Диапазон 1–33\n🔁 Попыток: 5\n"
                 "✅ Угадали — x2\n\n"
                 f"🏆 Выигрыш: +{bet * 2} 🪙"
             ),
@@ -1454,13 +1429,6 @@ def casino_callbacks(call):
                 "3 патрона → x2.5\n4 патрона → x3.0\n"
                 "5 патронов → x3.5\n\n"
                 f"🎰 Буст спасает: {boost * 100:.0f}%"
-            ),
-            "mines": (
-                "💣 <b>МИННОЕ ПОЛЕ 5×5</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-                f"💰 Ставка: {bet} 🪙\n\n"
-                "✅ Клетка: +80% ставки\n"
-                "💥 Мина — теряешь всё\n"
-                "💰 «Забрать» — забрать накопленное"
             ),
         }
         k = types.InlineKeyboardMarkup(row_width=1)
@@ -1542,7 +1510,7 @@ def casino_callbacks(call):
                                                     won, get_user_coins(uid), extra))
 
     if data == "cas_play_num":
-        secret = random.randint(1, 30)
+        secret = random.randint(1, 33)
         game["game_type"] = "num"
         game["secret"] = secret
         game["attempts"] = 5
@@ -1550,7 +1518,7 @@ def casino_callbacks(call):
         try:
             bot.edit_message_text(
                 "🔢 <b>УГАДАЙ ЧИСЛО</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-                f"💰 Ставка: {bet} 🪙\n🎯 Диапазон: 1–30\n"
+                f"💰 Ставка: {bet} 🪙\n🎯 Диапазон: 1–33\n"
                 f"🔁 Попыток: 5\n🏆 Выигрыш: x2\n"
                 "━━━━━━━━━━━━━━━━━━━━\n💬 Напишите число прямо в чат:",
                 chat_id, msg_id, parse_mode="HTML",
@@ -1569,18 +1537,6 @@ def casino_callbacks(call):
         }
         active_casino_games.pop(uid, None)
         return roulette_render(uid)
-
-    if data == "cas_play_mines":
-        game["game_type"] = "mines"
-        game["opened"] = []
-        game["start_time"] = time.time()
-        mine_count = max(3, 5 - min(casino_boost_lvl.get(uid, 0) // 2, 2))
-        game["mines"] = random.sample(range(25), mine_count)
-        game["win_sum"] = 0
-        active_mines[uid] = game
-        active_casino_games.pop(uid, None)
-        draw_mines(chat_id, msg_id, uid)
-        return
 
     if data.startswith("cas_coin_"):
         choice = data.split("_")[-1]
@@ -1675,86 +1631,6 @@ def roulette_noop(call):
     bot.answer_callback_query(call.id)
 
 
-def draw_mines(chat_id, msg_id, uid):
-    game = active_mines.get(uid)
-    if not game:
-        return
-    bet = game["bet"]
-    opened = len(game["opened"])
-    mine_count = len(game["mines"])
-    win_sum = int(game["win_sum"])
-    k = types.InlineKeyboardMarkup(row_width=5)
-    buttons = []
-    for i in range(25):
-        if i in game["opened"]:
-            buttons.append(types.InlineKeyboardButton(
-                "💣" if i in game["mines"] else "✅", callback_data="mine_skip"))
-        else:
-            buttons.append(types.InlineKeyboardButton("⬜", callback_data=f"mine_open_{i}"))
-    for i in range(0, 25, 5):
-        k.add(buttons[i:i + 5])
-    if game["win_sum"] > 0:
-        k.add(types.InlineKeyboardButton(f"💰 Забрать {win_sum} 🪙", callback_data="mine_take"))
-    text = (
-        "💣 <b>МИННОЕ ПОЛЕ 5×5</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-        f"💰 Ставка: {bet} 🪙\n💥 Мин на поле: {mine_count}\n"
-        f"✅ Открыто: {opened}\n🪙 Накоплено: {win_sum} 🪙\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "Открывайте клетки. Можно забрать в любой момент."
-    )
-    try:
-        bot.edit_message_text(text, chat_id, msg_id, reply_markup=k, parse_mode="HTML")
-    except Exception:
-        pass
-
-
-@bot.callback_query_handler(func=lambda c: c.data.startswith("mine_"))
-def mine_callback(call):
-    uid = call.from_user.id
-    game = active_mines.get(uid)
-    if call.data == "mine_skip":
-        return bot.answer_callback_query(call.id)
-    if not game:
-        return bot.answer_callback_query(call.id, "Игра не найдена.", show_alert=True)
-    if game.get("chat_id") != call.message.chat.id:
-        return bot.answer_callback_query(call.id, "Игра в другом чате.", show_alert=True)
-    if call.data == "mine_take":
-        amount = int(game["win_sum"])
-        add_coins(uid, amount)
-        active_mines.pop(uid, None)
-        bot.answer_callback_query(call.id, "Вы забрали выигрыш.")
-        try:
-            bot.edit_message_text(
-                f"💰 Вы забрали {amount} монет!\n💰 Баланс: {get_user_coins(uid)} 🪙",
-                call.message.chat.id, call.message.message_id, parse_mode="HTML",
-            )
-        except Exception:
-            pass
-        return
-
-    try:
-        idx = int(call.data.rsplit("_", 1)[1])
-    except ValueError:
-        return bot.answer_callback_query(call.id, "Некорректная клетка.")
-    if idx < 0 or idx > 24 or idx in game["opened"]:
-        return bot.answer_callback_query(call.id, "Клетка уже открыта.")
-    game["opened"].append(idx)
-    if idx in game["mines"]:
-        active_mines.pop(uid, None)
-        try:
-            bot.edit_message_text(
-                f"💥 <b>БАХ!</b>\nВы попали на мину и потеряли ставку {game['bet']} 🪙.\n"
-                f"💰 Баланс: {get_user_coins(uid)} 🪙",
-                call.message.chat.id, call.message.message_id, parse_mode="HTML",
-            )
-        except Exception:
-            pass
-        return bot.answer_callback_query(call.id, "Мина! Ставка проиграна.")
-    game["win_sum"] += game["bet"] * 0.8
-    bot.answer_callback_query(call.id, f"+{int(game['bet'] * 0.8)} монет потенциального выигрыша")
-    draw_mines(call.message.chat.id, call.message.message_id, uid)
-
-
 # ==================================================
 # УГАДАЙ ЧИСЛО ВНЕ КАЗИНО
 # ==================================================
@@ -1824,8 +1700,8 @@ def numeric_games(message):
 
     game = active_casino_games.get(uid)
     if game and game.get("game_type") == "num" and game.get("chat_id") == message.chat.id:
-        if not 1 <= guess <= 30:
-            return bot.reply_to(message, "Число от 1 до 30.")
+        if not 1 <= guess <= 33:
+            return bot.reply_to(message, "Число от 1 до 33.")
         game["attempts"] -= 1
         secret = game["secret"]
         bet = game["bet"]
