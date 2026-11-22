@@ -75,17 +75,17 @@ admins_list.update(FORCED_ADMINS)
 techs_list.update(FORCED_TECHS)
 
 # ==================================================
-# ФРАЗЫ
+# ФРАЗЫ (Патч 4)
 # ==================================================
 MAINTENANCE_PHRASES = [
-    "🔧 Сервер ушёл в мастерскую — скоро вернётся, shiny как новый!",
-    "🛠 Чиним шестерёнки, смазываем болтики — тех.работы идут полным ходом.",
+    "🔧 Сервер ушёл в мастерскую — скоро вернётся!",
+    "🛠 Техотдел проводит плановые работы, ожидайте.",
     "⚙️ Внутри что-то шуршит? Мы уже разбираемся — тех.перерыв.",
-    "🧰 Бригада инженеров на объекте. Вернёмся с новыми силами.",
+    "🧰 Специалисты техотдела на объекте. Скоро всё заработает.",
     "🚧 На этом участке идут ремонтные работы. Держитесь рядом.",
 ]
 SLEEP_PHRASES = [
-    "💤 Бот ушёл в спящий режим. Разбудим по первому требованию владельца.",
+    "💤 Бот ушёл в спящий режим. Разбудим по первому требованию.",
     "😴 Тихо-тихо… сервер дремлет. Скоро проснётся.",
     "🌙 Ночная смена. До утра бот спит.",
 ]
@@ -100,8 +100,7 @@ DENY_PHRASES_HTML = [
     "🙅 Упс, вам сюда нельзя.\n👥 <b>Доступно только:</b> {who}",
 ]
 
-def pick(lst):
-    return random.choice(lst)
+def pick(lst): return random.choice(lst)
 
 def who_can_text(*roles):
     parts = []
@@ -111,11 +110,8 @@ def who_can_text(*roles):
     if "admin" in roles: parts.append("🛡 Админ")
     return ", ".join(parts) if parts else "администрация"
 
-def deny_text(*roles):
-    return pick(DENY_PHRASES_HTML).format(who=who_can_text(*roles))
-
-def deny_alert(*roles):
-    return pick(DENY_PHRASES).format(who=who_can_text(*roles))
+def deny_text(*roles): return pick(DENY_PHRASES_HTML).format(who=who_can_text(*roles))
+def deny_alert(*roles): return pick(DENY_PHRASES).format(who=who_can_text(*roles))
 
 # ==================================================
 # СОХРАНЕНИЕ
@@ -317,7 +313,6 @@ def get_role(uid):
 def register_user(user):
     if not user:
         return
-    # Сохраняем всегда актуальный username и name
     users[str(user.id)] = {
         "id": user.id,
         "name": user.first_name or "Игрок",
@@ -344,7 +339,7 @@ def get_display_name(uid):
     uname = d.get("username", "")
     if uname:
         return "@" + uname
-    # Если юзернейма нет, берем имя, если нет и имени, пишем Игрок
+    # Патч 1: если нет юзернейма, выводим имя, если и его нет - "Игрок"
     return d.get("name") or "Игрок"
 
 
@@ -702,27 +697,22 @@ def group_commands(message):
         return bot.reply_to(message, get_maintenance_text(), parse_mode="HTML")
 
     txt = (
-        "╔══════════════════════════╗\n"
-        "║   🤖  <b>КОМАНДЫ БОТА</b>   ║\n"
-        "╚══════════════════════════╝\n\n"
+        "🤖 <b>КОМАНДЫ БОТА</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
         "🎮 <b>ИГРОВЫЕ</b>\n"
-        "├ <code>баланс</code> · <code>лидеры</code> · <code>магазин</code>\n"
-        "├ <code>угадай</code> — угадай 1–100 (1 мин, штраф −10 🪙)\n"
-        "└ <code>казино [ставка]</code> — меню казино\n\n"
+        "<code>баланс</code> • <code>лидеры</code> • <code>магазин</code>\n"
+        "<code>угадай</code> (1 мин, штраф −10 🪙) • <code>казино [ставка]</code>\n\n"
         "👤 <b>ИГРОКИ</b>\n"
-        "├ <code>передать [сумма]</code> — перевод (ответом)\n"
-        "├ <code>долг</code> · <code>вернуть долг</code> · <code>мои долги</code>\n"
-        "└ <code>my warns</code> — мои предупреждения\n\n"
-        "🛡 <b>АДМИНЫ</b> <i>(ответом на сообщение)</i>\n"
-        "├ <code>Warn причина</code> · <code>unwarn</code> · <code>warns @ник</code>\n"
-        "├ <code>Mute 10 минут причина</code> · <code>unmute</code>\n"
-        "├ <code>кик</code> · <code>бан 7 дней причина</code> · <code>разбан</code>\n"
-        "├ <code>выдать 100</code> · <code>отобрать 100</code> · <code>отобрать все</code>\n"
-        "└ <code>тест / -тест</code> — тест-режим (техотдел)\n\n"
+        "<code>передать [сумма]</code> (ответом на игрока)\n"
+        "<code>долг</code> • <code>вернуть долг</code> • <code>мои долги</code> • <code>my warns</code>\n\n"
+        "🛡 <b>АДМИНЫ</b> (ответом на сообщение)\n"
+        "<code>Warn [причина]</code> • <code>unwarn</code> • <code>warns @ник</code>\n"
+        "<code>Mute [время] [причина]</code> • <code>unmute</code>\n"
+        "<code>кик</code> • <code>бан [время] [причина]</code> • <code>разбан</code>\n"
+        "<code>выдать 100</code> • <code>отобрать 100</code> • <code>отобрать все</code>\n"
+        "<code>тест / -тест</code> (техотдел)\n\n"
         "ℹ️ <b>СЛУЖЕБНЫЕ</b>\n"
-        "├ <code>статус</code> — состояние сервера (для всех)\n"
-        "├ <code>команды</code> — этот список\n"
-        "└ <code>myrole</code> — своя роль\n\n"
+        "<code>статус</code> • <code>команды</code> • <code>myrole</code>\n\n"
         "📩 <i>Обращения, жалобы, идеи, панель — в ЛС бота.</i>"
     )
     k = types.InlineKeyboardMarkup()
@@ -1373,10 +1363,9 @@ def casino_callbacks(call):
     uid = call.from_user.id
     data = call.data
     
-    # Ищем игру во всех возможных местах
+    # Получаем игру из активных или из ожидания
     game = pending_bets.get(uid) or active_casino_games.get(uid)
 
-    # --- ИНФО ОБ ИГРЕ ---
     if data.startswith("cas_info_"):
         bot.answer_callback_query(call.id)
         if not game:
@@ -1443,7 +1432,6 @@ def casino_callbacks(call):
             print("cas_info_ fail:", e)
         return
 
-    # --- НАЗАД К ИГРАМ ---
     if data == "cas_back":
         bot.answer_callback_query(call.id)
         if not game:
@@ -1458,12 +1446,10 @@ def casino_callbacks(call):
             pass
         return
 
-    # --- РУЛЕТКА ---
     if data.startswith("cas_roul_") or data == "cas_roul_shoot":
         bot.answer_callback_query(call.id)
         return _roulette_callback(uid, data, call)
 
-    # --- ЗАПУСК ИГРЫ (cas_play_*) ---
     if not game:
         return bot.answer_callback_query(call.id, "Игра завершена. Начните: казино [ставка]", show_alert=True)
     if game.get("chat_id") != call.message.chat.id:
@@ -1475,12 +1461,11 @@ def casino_callbacks(call):
     chat_id = call.message.chat.id
     msg_id = call.message.message_id
 
-    # Перемещаем из pending_bets в active_casino_games при запуске
+    # Перенос в активные игры при запуске
     if uid in pending_bets:
         active_casino_games[uid] = pending_bets.pop(uid)
         game = active_casino_games[uid]
 
-    # --- МОНЕТКА ---
     if data == "cas_play_coin":
         k = types.InlineKeyboardMarkup(row_width=2)
         k.add(types.InlineKeyboardButton("🦅 Орёл (x2)", callback_data="cas_coin_eagle"),
@@ -1497,7 +1482,6 @@ def casino_callbacks(call):
             pass
         return
 
-    # --- КУБИКИ ---
     if data == "cas_play_dice":
         d1, d2 = random.randint(1, 6), random.randint(1, 6)
         total = d1 + d2
@@ -1515,7 +1499,6 @@ def casino_callbacks(call):
         return casino_finish(call, uid, result_text("🎲 <b>КУБИКИ — РЕЗУЛЬТАТ</b>", bet, lines,
                                                     won, get_user_coins(uid), extra))
 
-    # --- УГАДАЙ ЧИСЛО ---
     if data == "cas_play_num":
         secret = random.randint(1, 30)
         game["game_type"] = "num"
@@ -1534,7 +1517,6 @@ def casino_callbacks(call):
             pass
         return
 
-    # --- РУЛЕТКА ---
     if data == "cas_play_roulette":
         active_roulette[uid] = {
             "bet": bet,
@@ -1546,7 +1528,6 @@ def casino_callbacks(call):
         active_casino_games.pop(uid, None)
         return roulette_render(uid)
 
-    # --- МИНЫ ---
     if data == "cas_play_mines":
         game["game_type"] = "mines"
         game["opened"] = []
@@ -1558,7 +1539,6 @@ def casino_callbacks(call):
         draw_mines(chat_id, msg_id, uid)
         return
 
-    # --- ВЫБОР СТОРОНЫ МОНЕТКИ ---
     if data.startswith("cas_coin_"):
         choice = data.split("_")[-1]
         edge_chance = max(0.22 + boost, 0.10)
