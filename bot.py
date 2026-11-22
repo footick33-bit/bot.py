@@ -691,12 +691,12 @@ def group_commands(message):
     txt = (
         "🤖 <b>КОМАНДЫ БОТА</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "📚 <b>Все подробные гайды, команды и правила</b> теперь находятся на нашем официальном сайте!\n\n"
-        "👇 Нажми на кнопку ниже, чтобы открыть."
+        "📚 Все подробные гайды, команды и правила теперь находятся тут.\n\n"
+        "👇 Жми на кнопку ниже, чтобы открыть."
     )
     
     k = types.InlineKeyboardMarkup()
-    k.add(types.InlineKeyboardButton("📖 Открыть гайд по командам", url=DOCS_LINK))
+    k.add(types.InlineKeyboardButton("📖 Тут", url=DOCS_LINK))
     try:
         bot_info = bot.get_me()
         if bot_info and bot_info.username:
