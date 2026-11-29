@@ -1,4 +1,11 @@
-import os, re, json, html, time, logging, random
+import os
+import re
+import json
+import html
+import time
+import logging
+import random
+
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from threading import Thread, RLock
@@ -8,13 +15,20 @@ from telebot import types
 from telebot.handler_backends import ContinueHandling
 from flask import Flask
 
+
+# ==================================================
+# НАСТРОЙКИ
+# ==================================================
+
 TOKEN = os.getenv('BOT_TOKEN')
+
 if not TOKEN:
     raise RuntimeError('BOT_TOKEN не задан в переменных окружения Render')
 
 OWNER_ID = 5267430956
 ADMIN_CHAT_ID = -1004362249784
 COMPLAINTS_TOPIC_ID = 936
+
 DATA_FILE = os.getenv('BOT_DATA_FILE', 'bot_data.json')
 
 FORCED_CHIEFS = {6082286875}
@@ -28,6 +42,11 @@ FORCED_NAMES = {
 }
 
 TZ = ZoneInfo('Europe/Moscow')
+
+BSOD_FILE = 'Screenshot_2026-11-30-00-02-21-473_com.openai.chatgpt-edit.jpg'
+
+OUTAGE_SECONDS = 600
+OUTAGE_CHANCE = 0.09
 
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
@@ -43,6 +62,7 @@ warns = {}
 restrictions = {}
 notes = {}
 appeals = {}
+
 action_logs = []
 message_logs = []
 
@@ -54,27 +74,48 @@ test_chats = set()
 maintenance = False
 sleeping = False
 moderation = True
+
 server_status = ''
 player_rules = ''
-legacy = {}
 
 outage_until = 0
-OUTAGE_SECONDS = 600
-OUTAGE_CHANCE = 0.09
+outage_enabled = False
 
-BSOD_FILE = 'Screenshot_2026-11-30-00-02-21-473_com.openai.chatgpt-edit.jpg'
+legacy = {}
 
 
-DEFAULT_RULES = '''📜 Правила чата
-1. Уважайте участников.
-2. Запрещены спам и реклама без разрешения.
-3. Не публикуйте запрещённый контент.
-4. Следуйте указаниям администрации.'''
+# ==================================================
+# ПРАВИЛА
+# ==================================================
 
-ADMIN_RULES = '''🛡 Правила администрации
-• Действуйте справедливо и по возможности указывайте причину.
-• Не злоупотребляйте полномочиями.
-• Не выдавайте наказания администрации без согласования.'''
+DEFAULT_RULES = '''📜 <b>ПРАВИЛА ДЛЯ ИГРОКОВ</b>
+
+1. 🤝 Уважайте других участников. Оскорбления, травля и провокации запрещены.
+2. 🚫 Не спамьте сообщениями, стикерами и символами.
+3. 📢 Не рекламируйте сторонние проекты и чаты без разрешения администрации.
+4. 🔞 Не отправляйте запрещённый, шокирующий или неприемлемый контент.
+5. ⚠️ Не обходите муты, баны и другие ограничения через дополнительные аккаунты.
+6. 🛡️ Не выдавайте себя за администрацию и не мешайте её работе.
+7. 💬 Спорные ситуации решайте спокойно. Если считаете наказание несправедливым — подайте апелляцию через бота.
+8. 📌 Незнание правил не освобождает от ответственности.
+
+Администрация может выдать предупреждение или наказание в зависимости от ситуации.'''
+
+
+ADMIN_RULES = '''🛡️ <b>ПРАВИЛА ДЛЯ АДМИНИСТРАЦИИ</b>
+
+1. Будьте справедливы ко всем игрокам. Личные конфликты не должны влиять на решения.
+2. Перед наказанием проверьте ситуацию и убедитесь, что нарушение действительно было.
+3. По возможности указывайте понятную причину наказания.
+4. Не используйте права для шуток, мести, давления или личной выгоды.
+5. Не выдавайте наказания без оснований и не снимайте их без причины.
+6. Не раскрывайте личные данные игроков и внутреннюю информацию администрации.
+7. Не злоупотребляйте жалобами, заметками и служебными инструментами.
+8. Если ситуация спорная или серьёзная — обратитесь к старшей администрации.
+9. Не удаляйте и не изменяйте служебные заметки без необходимости.
+10. Относитесь к игрокам спокойно и без высокомерия.
+
+⚠️ Злоупотребление полномочиями может привести к снятию роли.'''
 
 
 # ==================================================
@@ -115,11 +156,11 @@ def can_staff(uid):
 
 
 def level(uid):
-    if uid in chiefs:
+    if is_chief(uid):
         return 5
     if is_owner(uid):
         return 4
-    if uid in techs:
+    if is_tech(uid):
         return 3
     if uid in admins:
         return 2
@@ -138,6 +179,7 @@ def protected(uid):
 
 def display(uid):
     d = users.get(str(uid), {})
+
     name = (
         d.get('name')
         or d.get('username')
@@ -185,24 +227,29 @@ def save_data():
             'admins': list(admins),
             'chiefs': list(chiefs),
             'techs': list(techs),
+
             'users': users,
             'warns': warns,
             'restrictions': restrictions,
             'notes': notes,
             'appeals': appeals,
+
             'actions': action_logs[-500:],
             'messages': message_logs[-500:],
+
             'test_chats': list(test_chats),
+
             'maintenance': maintenance,
             'sleep': sleeping,
             'moderation': moderation,
+
             'status': server_status,
             'player_rules': player_rules,
-            'outage_until': outage_until
+
+            'outage_until': outage_until,
+            'outage_enabled': outage_enabled
         }
 
-        # Сохраняем старые данные экономики как резерв,
-        # но игровые функции не запускаем.
         for k, v in legacy.items():
             if k not in d and k in (
                 'economy',
@@ -236,6 +283,7 @@ def load_data():
     global player_rules
     global legacy
     global outage_until
+    global outage_enabled
 
     admins.update(FORCED_ADMINS)
     chiefs.update(FORCED_CHIEFS)
@@ -279,6 +327,7 @@ def load_data():
         )
 
         outage_until = int(d.get('outage_until', 0))
+        outage_enabled = bool(d.get('outage_enabled', False))
 
     except Exception as e:
         print('load error:', e)
@@ -429,7 +478,7 @@ def staff_kb():
     return k
 
 
-def settings_kb():
+def settings_kb(uid=None):
     k = types.InlineKeyboardMarkup()
 
     k.add(
@@ -452,6 +501,14 @@ def settings_kb():
             callback_data='toggle_mod'
         )
     )
+
+    if uid == OWNER_ID:
+        k.add(
+            types.InlineKeyboardButton(
+                '💀 Режим поломки: ' + ('ВКЛ' if outage_enabled else 'ВЫКЛ'),
+                callback_data='toggle_outage'
+            )
+        )
 
     k.add(
         types.InlineKeyboardButton('⬅️ Назад', callback_data='home')
@@ -482,7 +539,7 @@ def show_home(uid):
             f'📊 Статус: {safe(server_status or "Не установлен")}\n'
             f'🟢 Бот: работает штатно\n'
             f'━━━━━━━━━━━━━━━━━━━━\n'
-            f'Выберите раздел:'
+            f'Выберите нужный раздел:'
         )
 
         bot.send_message(
@@ -497,8 +554,9 @@ def show_home(uid):
             uid,
             '✨ <b>ПРИЁМНАЯ</b>\n'
             '━━━━━━━━━━━━━━━━━━━━\n'
-            'Здесь можно отправить жалобу, идею, вопрос или апелляцию.\n'
-            'Выберите действие:',
+            'Здесь можно связаться с администрацией, '
+            'задать вопрос, отправить жалобу или предложить идею.\n\n'
+            'Выберите, что хотите сделать:',
             parse_mode='HTML',
             reply_markup=player_kb()
         )
@@ -665,7 +723,9 @@ def interaction_eligible(m):
 def outage_gate(m):
     global outage_until
 
-    # Важно: ContinueHandling возвращается, а не выбрасывается через raise.
+    if not outage_enabled:
+        return ContinueHandling()
+
     if not interaction_eligible(m):
         return ContinueHandling()
 
@@ -673,9 +733,9 @@ def outage_gate(m):
         try:
             bot.reply_to(
                 m,
-                '💀 <b>КРИТИЧЕСКАЯ ОШИБКА</b>\n\n'
-                'Система временно недоступна.\n'
-                '⏳ Восстановление примерно через '
+                '💀 <b>СИСТЕМНЫЙ СБОЙ</b>\n\n'
+                'Бот временно недоступен.\n'
+                '⏳ Примерное время восстановления: '
                 + duration_text(int(outage_until - time.time())) + '.',
                 parse_mode='HTML'
             )
@@ -778,7 +838,6 @@ def moderation_commands(m):
     else:
         target, _ = resolve_target(m, tokens)
 
-    # Просмотр варнов
     if cmd == 'warns':
         if (
             level(m.from_user.id) < 2
@@ -824,7 +883,6 @@ def moderation_commands(m):
         save_data()
         return
 
-    # Снятие наказаний
     if cmd in ('unban', 'unmute', 'unwarn'):
         if cmd == 'unban' and level(m.from_user.id) < 4:
             return bot.reply_to(
@@ -917,7 +975,6 @@ def moderation_commands(m):
 
         return
 
-    # Кик
     if cmd == 'kick':
         if (
             level(m.from_user.id) < 2
@@ -983,7 +1040,6 @@ def moderation_commands(m):
 
         return
 
-    # Бан и мут
     if cmd in ('ban', 'mute'):
         if cmd == 'ban' and level(m.from_user.id) < 4:
             return bot.reply_to(
@@ -1094,7 +1150,6 @@ def moderation_commands(m):
 
         return
 
-    # Варн
     if cmd == 'warn':
         if (
             level(m.from_user.id) < 2
@@ -1153,7 +1208,7 @@ def moderation_commands(m):
             f'👤 {safe(display(target))}\n'
             f'🛡️ {safe(display(m.from_user.id))}\n'
             f'📄 {safe(reason)}\n'
-            f'📆 30 дней',
+            f'📆 Срок: 30 дней',
             parse_mode='HTML'
         )
 
@@ -1194,8 +1249,10 @@ def add_note(m):
     if not m.reply_to_message:
         return bot.reply_to(
             m,
-            'Ответьте на сообщение пользователя: '
-            '<code>заметка текст</code>',
+            'Чтобы добавить заметку:\n'
+            '1. Ответьте на сообщение игрока.\n'
+            '2. Напишите <code>заметка текст</code>.\n\n'
+            'Например: <code>заметка Часто нарушает правила</code>',
             parse_mode='HTML'
         )
 
@@ -1209,7 +1266,9 @@ def add_note(m):
     if not note_text:
         return bot.reply_to(
             m,
-            'Добавьте текст заметки после команды.'
+            'Напишите текст после команды.\n'
+            'Пример: <code>заметка Получил предупреждение</code>',
+            parse_mode='HTML'
         )
 
     note = {
@@ -1231,7 +1290,9 @@ def add_note(m):
 
     bot.reply_to(
         m,
-        '📒 Внутренняя заметка сохранена (пользователь её не видит).'
+        '📒 <b>Заметка сохранена.</b>\n'
+        'Она видна только администрации.',
+        parse_mode='HTML'
     )
 
 
@@ -1258,7 +1319,7 @@ def notes_list(m):
     if not m.reply_to_message:
         return bot.reply_to(
             m,
-            'Ответьте на пользователя командой <code>заметки</code>.',
+            'Чтобы посмотреть заметки, ответьте на сообщение игрока командой <code>заметки</code>.',
             parse_mode='HTML'
         )
 
@@ -1266,7 +1327,7 @@ def notes_list(m):
     arr = notes.get(str(uid), [])
 
     if not arr:
-        return bot.reply_to(m, 'Заметок нет.')
+        return bot.reply_to(m, '📒 У этого игрока пока нет заметок.')
 
     send_notes(m.chat.id, uid, 0, m.message_thread_id)
 
@@ -1283,21 +1344,25 @@ def send_notes(chatid, uid, page, thread=None):
     k = types.InlineKeyboardMarkup(row_width=2)
 
     if len(arr) > 1:
+        buttons = []
+
         if page > 0:
-            k.add(
+            buttons.append(
                 types.InlineKeyboardButton(
-                    '⬅️',
+                    '⬅️ Назад',
                     callback_data=f'n_page_{uid}_{page-1}'
                 )
             )
 
         if page < len(arr) - 1:
-            k.add(
+            buttons.append(
                 types.InlineKeyboardButton(
-                    '➡️',
+                    'Вперёд ➡️',
                     callback_data=f'n_page_{uid}_{page+1}'
                 )
             )
+
+        k.row(*buttons)
 
     k.add(
         types.InlineKeyboardButton(
@@ -1309,9 +1374,10 @@ def send_notes(chatid, uid, page, thread=None):
     bot.send_message(
         chatid,
         f'📒 <b>ЗАМЕТКА {page+1}/{len(arr)}</b>\n'
-        f'👤 Пользователь: {safe(display(uid))} (<code>{uid}</code>)\n'
+        f'━━━━━━━━━━━━━━━━━━\n'
+        f'👤 Игрок: {safe(display(uid))} (<code>{uid}</code>)\n'
         f'✍️ Автор: {safe(display(n["author"]))}\n'
-        f'🕒 {safe(n["date"])}\n\n'
+        f'🕒 Дата: {safe(n["date"])}\n\n'
         f'{safe(n["text"])}',
         parse_mode='HTML',
         reply_markup=k,
@@ -1350,12 +1416,12 @@ COMMANDS_TEXT = (
     '<code>warn @user причина</code> — варн на 30 дней; ответом: '
     '<code>warn причина</code>\n'
     '<code>unwarn @user</code> — снять варны\n'
-    '<code>warns</code> — свои варны; ответом/@username — варны пользователя\n'
-    '<code>заметка текст</code> — добавить внутреннюю заметку (ответом)\n'
-    '<code>заметки</code> — открыть заметки (ответом)\n'
+    '<code>warns</code> — свои варны; ответом/@username — варны игрока\n'
+    '<code>заметка текст</code> — добавить заметку игроку (ответом)\n'
+    '<code>заметки</code> — посмотреть заметки игрока (ответом)\n'
     '<code>статус</code> — статус сервера\n'
-    '<code>тест</code> / <code>-тест</code> — тестовый режим (владелец/техотдел)\n'
-    '<code>/start</code> — открыть ЛС-панель\n'
+    '<code>тест</code> / <code>-тест</code> — тестовый режим\n'
+    '<code>/start</code> — открыть меню бота\n'
     '<code>/cancel</code> — отменить текущее действие\n'
     '━━━━━━━━━━━━━━━━━━━━\n'
     'Игровые команды и экономика отключены.'
@@ -1422,8 +1488,9 @@ def private_inbox(m):
 
     register(m.from_user)
 
-    if outage_until > time.time() and not interaction_eligible(m):
-        return
+    if outage_enabled and outage_until > time.time():
+        if not full_access(uid):
+            return
 
     if (
         full_access(uid)
@@ -1444,7 +1511,7 @@ def private_inbox(m):
 
         bot.send_message(
             uid,
-            '✍️ Теперь напишите причину апелляции и почему наказание нужно пересмотреть.'
+            '✍️ Теперь напишите причину апелляции и объясните, почему наказание нужно пересмотреть.'
         )
 
         return
@@ -1509,11 +1576,10 @@ def private_inbox(m):
 
         return
 
-    # Ограничение частоты обращений
     if time.time() - last_submission.get(uid, 0) < 30:
         return bot.send_message(
             uid,
-            '⏳ Подождите 30 секунд между обращениями.'
+            '⏳ Подождите 30 секунд перед следующим обращением.'
         )
 
     last_submission[uid] = time.time()
@@ -1552,7 +1618,7 @@ def private_inbox(m):
 
         bot.send_message(
             uid,
-            '✅ Передано администрации.',
+            '✅ Обращение передано администрации. Ожидайте ответа.',
             reply_markup=player_kb()
         )
 
@@ -1564,7 +1630,7 @@ def private_inbox(m):
     except Exception as e:
         bot.send_message(
             uid,
-            '❌ Не удалось передать: ' + safe(str(e)[:180])
+            '❌ Не удалось передать обращение: ' + safe(str(e)[:180])
         )
 
     waiting_player.pop(uid, None)
@@ -1585,11 +1651,11 @@ def handle_admin_input(m):
 
     if task == 'status':
         server_status = text
-        bot.send_message(uid, '✅ Статус установлен.')
+        bot.send_message(uid, '✅ Статус сервера обновлён.')
 
     elif task == 'rules':
         player_rules = text
-        bot.send_message(uid, '✅ Правила обновлены.')
+        bot.send_message(uid, '✅ Правила игроков обновлены.')
 
     elif task and task.startswith('role_'):
         action, role = task[5:].split('_', 1)
@@ -1611,7 +1677,8 @@ def handle_admin_input(m):
         if target is None:
             return bot.send_message(
                 uid,
-                'Не найден ID. Пользователь должен хотя бы раз написать боту/в чате.'
+                '❌ Пользователь не найден.\n'
+                'Он должен хотя бы раз написать боту или появиться в чате.'
             )
 
         bucket = {
@@ -1635,7 +1702,7 @@ def handle_admin_input(m):
         if action == 'del' and target in forced:
             return bot.send_message(
                 uid,
-                '⛔ Эта роль закреплена в конфигурации.'
+                '⛔ Эта роль закреплена в настройках бота.'
             )
 
         if action == 'add':
@@ -1710,13 +1777,13 @@ def admin_reply(m):
 
         bot.reply_to(
             m,
-            '✉️ Ответ доставлен в ЛС.'
+            '✉️ Ответ доставлен игроку в личные сообщения.'
         )
 
     except Exception as e:
         bot.reply_to(
             m,
-            '❌ Не доставлено: ' + safe(str(e)[:180])
+            '❌ Не удалось доставить ответ: ' + safe(str(e)[:180])
         )
 
 
@@ -1730,13 +1797,61 @@ def callbacks(c):
     global sleeping
     global moderation
     global outage_until
+    global outage_enabled
 
     uid = c.from_user.id
     data = c.data
 
     register(c.from_user)
 
-    if outage_until > time.time():
+    # Эту кнопку можно нажать даже во время активного сбоя.
+    if data == 'toggle_outage':
+        if not is_owner(uid):
+            return bot.answer_callback_query(
+                c.id,
+                'Только владелец может менять эту настройку.',
+                show_alert=True
+            )
+
+        outage_enabled = not outage_enabled
+
+        if not outage_enabled:
+            outage_until = 0
+
+        save_data()
+
+        bot.answer_callback_query(
+            c.id,
+            'Режим поломки ' +
+            ('включён.' if outage_enabled else 'выключен.')
+        )
+
+        try:
+            bot.edit_message_reply_markup(
+                c.message.chat.id,
+                c.message.message_id,
+                reply_markup=settings_kb(uid)
+            )
+        except Exception:
+            pass
+
+        bot.send_message(
+            uid,
+            '💀 <b>РЕЖИМ ПОЛОМКИ</b>\n\n'
+            + (
+                '🟢 Режим включён.\n'
+                'Теперь при подходящем действии может произойти случайный сбой с шансом 9%.'
+                if outage_enabled
+                else '🔴 Режим выключен.\n'
+                'Случайные сбои больше не запускаются.'
+            ),
+            parse_mode='HTML'
+        )
+
+        return
+
+    # Во время сбоя остальные кнопки временно не работают.
+    if outage_enabled and outage_until > time.time():
         try:
             bot.answer_callback_query(
                 c.id,
@@ -1748,7 +1863,8 @@ def callbacks(c):
 
         return
 
-    if random.random() < OUTAGE_CHANCE:
+    # Случайная поломка при нажатии кнопки.
+    if outage_enabled and random.random() < OUTAGE_CHANCE:
         outage_until = int(time.time()) + OUTAGE_SECONDS
         save_data()
 
@@ -1839,7 +1955,7 @@ def callbacks(c):
 
         return
 
-    # Переключение страниц заметок
+    # Страницы заметок
     if data.startswith('n_page_'):
         if not can_mod(uid):
             return
@@ -1876,6 +1992,15 @@ def callbacks(c):
 
         save_data()
 
+        try:
+            bot.edit_message_reply_markup(
+                c.message.chat.id,
+                c.message.message_id,
+                reply_markup=None
+            )
+        except Exception:
+            pass
+
         bot.send_message(
             c.message.chat.id,
             '🗑 Заметка удалена.'
@@ -1891,7 +2016,7 @@ def callbacks(c):
         ):
             return bot.answer_callback_query(
                 c.id,
-                'Игрокам недоступно',
+                'Этот раздел предназначен для игроков.',
                 show_alert=True
             )
 
@@ -1924,7 +2049,10 @@ def callbacks(c):
 
             bot.send_message(
                 uid,
-                '⚖️ Укажите вид наказания, на которое подаёте апелляцию (бан, мут, варн или другое).'
+                '⚖️ <b>Апелляция</b>\n\n'
+                'Напишите, какое наказание хотите обжаловать: '
+                'бан, мут, варн или другое.',
+                parse_mode='HTML'
             )
 
             return
@@ -1942,7 +2070,8 @@ def callbacks(c):
 
         bot.send_message(
             uid,
-            '✍️ Напишите текст обращения.'
+            '✍️ Напишите сообщение одним текстом.\n'
+            'Оно будет передано администрации.'
         )
 
         return
@@ -1950,7 +2079,7 @@ def callbacks(c):
     if not full_access(uid):
         return bot.answer_callback_query(
             c.id,
-            'Недостаточно прав',
+            'Недостаточно прав.',
             show_alert=True
         )
 
@@ -1963,7 +2092,9 @@ def callbacks(c):
 
         bot.send_message(
             uid,
-            '👥 Управление персоналом',
+            '👥 <b>УПРАВЛЕНИЕ ПЕРСОНАЛОМ</b>\n'
+            'Здесь можно добавлять и снимать роли.',
+            parse_mode='HTML',
             reply_markup=staff_kb()
         )
 
@@ -1982,44 +2113,48 @@ def callbacks(c):
 
         bot.send_message(
             uid,
-            'Отправьте @username или числовой ID. '
-            'Пользователь должен быть известен боту.'
+            'Отправьте @username или числовой ID пользователя.\n'
+            'Он должен быть известен боту.'
         )
 
     elif data == 'a_logs':
         bot.send_message(
             uid,
-            '📋 Последние действия:\n' +
+            '📋 <b>ПОСЛЕДНИЕ ДЕЙСТВИЯ</b>\n\n' +
             (
                 '\n'.join(
                     f'{x.get("time")} | '
                     f'{x.get("category")} | '
-                    f'{x.get("text")}'
+                    f'{safe(x.get("text", ""))}'
                     for x in action_logs[-30:]
                 )
                 or 'Лог пуст.'
             ),
+            parse_mode='HTML',
             reply_markup=admin_kb(uid)
         )
 
     elif data == 'a_restrictions':
         bot.send_message(
             uid,
-            '🔇 Ограничения:\n' +
+            '🔇 <b>ОГРАНИЧЕНИЯ</b>\n\n' +
             (
                 '\n'.join(
-                    f'{key}: {v}'
+                    f'{key}: {safe(v)}'
                     for key, v in restrictions.items()
                 )
                 or 'Нет активных записей.'
-            )
+            ),
+            parse_mode='HTML'
         )
 
     elif data == 'a_settings':
         bot.send_message(
             uid,
-            '🛠 Настройки',
-            reply_markup=settings_kb()
+            '🛠 <b>НАСТРОЙКИ БОТА</b>\n'
+            'Выберите, что хотите изменить:',
+            parse_mode='HTML',
+            reply_markup=settings_kb(uid)
         )
 
     elif data == 'toggle_maintenance' and (
@@ -2030,9 +2165,9 @@ def callbacks(c):
 
         bot.send_message(
             uid,
-            'Техобслуживание ' +
-            ('включено' if maintenance else 'выключено'),
-            reply_markup=settings_kb()
+            '🛠 Техобслуживание ' +
+            ('включено.' if maintenance else 'выключено.'),
+            reply_markup=settings_kb(uid)
         )
 
     elif data == 'toggle_sleep' and (
@@ -2043,9 +2178,9 @@ def callbacks(c):
 
         bot.send_message(
             uid,
-            'Спящий режим ' +
-            ('включён' if sleeping else 'выключен'),
-            reply_markup=settings_kb()
+            '💤 Спящий режим ' +
+            ('включён.' if sleeping else 'выключен.'),
+            reply_markup=settings_kb(uid)
         )
 
     elif data == 'toggle_mod' and (
@@ -2056,9 +2191,9 @@ def callbacks(c):
 
         bot.send_message(
             uid,
-            'Модерация ' +
-            ('включена' if moderation else 'выключена'),
-            reply_markup=settings_kb()
+            '⚖️ Модерация ' +
+            ('включена.' if moderation else 'выключена.'),
+            reply_markup=settings_kb(uid)
         )
 
     elif data == 'a_status':
@@ -2066,7 +2201,7 @@ def callbacks(c):
 
         bot.send_message(
             uid,
-            'Введите новый статус.'
+            '📊 Отправьте новый статус сервера.'
         )
 
     elif data == 'a_rules':
@@ -2074,16 +2209,28 @@ def callbacks(c):
 
         bot.send_message(
             uid,
-            'Введите новые правила игроков (или /cancel для отмены).'
+            '📜 Отправьте новые правила для игроков.\n'
+            'Для отмены используйте /cancel.'
         )
 
     elif data == 'a_notes_help':
         bot.send_message(
             uid,
-            'В группе: ответ на сообщение + '
-            '<code>заметка текст</code>.\n'
-            'Ответ + <code>заметки</code> — список. '
-            'Удаление через кнопки.',
+            '📒 <b>КАК РАБОТАТЬ С ЗАМЕТКАМИ</b>\n'
+            '━━━━━━━━━━━━━━━━━━\n'
+            'Заметки — это внутренняя информация об игроке. '
+            'Игрок их не видит.\n\n'
+            '📝 <b>Добавить заметку</b>\n'
+            '1. Найдите сообщение нужного игрока в группе.\n'
+            '2. Нажмите «Ответить» на это сообщение.\n'
+            '3. Напишите команду и текст:\n'
+            '<code>заметка Часто нарушает правила</code>\n\n'
+            '📚 <b>Посмотреть заметки</b>\n'
+            'Ответьте на сообщение игрока командой:\n'
+            '<code>заметки</code>\n\n'
+            '🗑 <b>Удалить заметку</b>\n'
+            'Откройте список и нажмите кнопку удаления под нужной записью.\n\n'
+            '⚠️ Заметки доступны администраторам и старшей администрации.',
             parse_mode='HTML'
         )
 
@@ -2113,7 +2260,7 @@ def cancel(m):
 
     bot.reply_to(
         m,
-        'Отменено.'
+        '✅ Текущее действие отменено.'
     )
 
 
@@ -2148,7 +2295,7 @@ def test_mode_cmd(m):
 
         bot.reply_to(
             m,
-            'Тестовый режим выключен.'
+            '🧪 Тестовый режим выключен.'
         )
 
     save_data()
@@ -2180,7 +2327,6 @@ def main():
         daemon=True
     ).start()
 
-    # Удаляем старый webhook перед long polling.
     try:
         bot.remove_webhook()
     except Exception as e:
