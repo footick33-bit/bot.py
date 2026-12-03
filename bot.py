@@ -1,4 +1,3 @@
-
 import os
 import re
 import json
@@ -7,6 +6,7 @@ import time
 import logging
 import random
 
+from collections import defaultdict, deque
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from threading import Thread, RLock
@@ -27,8 +27,13 @@ if not TOKEN:
     raise RuntimeError('BOT_TOKEN не задан в Render')
 
 OWNER_ID = 5267430956
+OWNER_USERNAME = '@BB_narratives'
+
 ADMIN_CHAT_ID = -1004362249784
 COMPLAINTS_TOPIC_ID = 936
+
+# ID чата для системы тревоги добавишь позже в Render
+ALERT_CHAT_ID = os.getenv('ALERT_CHAT_ID', '').strip()
 
 DATA_FILE = os.getenv('BOT_DATA_FILE', 'bot_data.json')
 
@@ -39,13 +44,20 @@ FORCED_TECHS = {8309209470}
 FORCED_NAMES = {
     6082286875: '@Staucori',
     2053473368: '@LoveHelsinki',
-    8309209470: '@CMEPTb_OT_ALKO'
+    8309209470: '@CMEPTb_OT_ALKO',
+    OWNER_ID: OWNER_USERNAME
 }
 
 TZ = ZoneInfo('Europe/Moscow')
 
 OUTAGE_SECONDS = 600
 OUTAGE_CHANCE = 0.09
+
+# Настройки системы тревоги
+ALERT_DUPLICATE_COUNT = 4
+ALERT_MASS_COUNT = 8
+ALERT_MASS_SECONDS = 10
+ALERT_REPEAT_SECONDS = 60
 
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
@@ -79,6 +91,12 @@ outage_until = 0
 outage_enabled = False
 
 legacy = {}
+
+# Временные данные системы тревоги
+alert_messages = defaultdict(lambda: deque(maxlen=20))
+alert_duplicates = {}
+alert_last_sent = {}
+alert_counts = defaultdict(int)
 
 
 # ==================================================
@@ -173,6 +191,9 @@ def protected(uid):
 
 
 def display(uid):
+    if uid == OWNER_ID:
+        return OWNER_USERNAME
+
     d = users.get(str(uid), {})
     username = d.get('username')
 
@@ -194,14 +215,251 @@ def register(u):
 
 
 def get_role(uid):
+    # Владелец технически сохраняет уровень 4,
+    # но отображается исключительно как Техотдел.
+    if uid == OWNER_ID:
+        return 'Техотдел'
+
     roles = {
         5: 'Главный создатель',
-        4: 'Овнер бота',
         3: 'Техотдел',
         2: 'Администратор',
         1: 'Модератор'
     }
+
     return roles.get(level(uid), 'Игрок')
+
+
+# ==================================================
+# СИСТЕМА ТРЕВОГИ
+# ==================================================
+
+def send_alert(category, m, details):
+    if not ALERT_CHAT_ID:
+        print(
+            f'[ALERT WITHOUT CHAT] {category}: '
+            f'{m.from_user.id} — {details}'
+        )
+        return
+
+    uid = m.from_user.id
+    alert_counts[uid] += 1
+
+    try:
+        chat_id = int(ALERT_CHAT_ID)
+
+        text = (
+            '🚨 <b>СИСТЕМА ТРЕВОГИ</b>\n'
+            '━━━━━━━━━━━━━━━━━━\n'
+            f'⚠️ Тип: <b>{safe(category)}</b>\n'
+            f'👤 Пользователь: {safe(display(uid))}\n'
+            f'🆔 ID: <code>{uid}</code>\n'
+            f'💬 Чат: <code>{m.chat.id}</code>\n'
+            f'📛 Название чата: {safe(getattr(m.chat, "title", "Неизвестно"))}\n'
+            f'🕒 Время: {now()}\n'
+            f'📊 Тревог от пользователя: {alert_counts[uid]}\n'
+            '━━━━━━━━━━━━━━━━━━\n'
+            f'📝 Подробности: {safe(details)}\n'
+            '🔎 Требуется проверка администрации.'
+        )
+
+        bot.send_message(
+            chat_id,
+            text,
+            parse_mode='HTML'
+        )
+
+    except Exception as e:
+        print('Alert send error:', e)
+
+
+def alert_allowed(m, category):
+    key = (m.chat.id, m.from_user.id, category)
+    current = time.time()
+
+    previous = alert_last_sent.get(key, 0)
+
+    if current - previous < ALERT_REPEAT_SECONDS:
+        return False
+
+    alert_last_sent[key] = current
+    return True
+
+
+def normalize_message(m):
+    if m.text:
+        return ' '.join(m.text.lower().split())
+
+    if m.caption:
+        return ' '.join(m.caption.lower().split())
+
+    return None
+
+
+def suspicious_sticker(m):
+    sticker = getattr(m, 'sticker', None)
+
+    if not sticker:
+        return False, None
+
+    emoji = (getattr(sticker, 'emoji', None) or '').lower()
+    set_name = (getattr(sticker, 'set_name', None) or '').lower()
+
+    suspicious_emojis = {
+        '🍆', '🍑', '💦', '🔞', '👅', '🫦'
+    }
+
+    suspicious_words = (
+        '18plus', '18_plus', 'nsfw',
+        'adult', 'xxx', 'sex',
+        'porn', 'hentai', 'erotic'
+    )
+
+    if emoji in suspicious_emojis:
+        return True, f'Подозрительный эмодзи стикера: {emoji}'
+
+    if any(word in set_name for word in suspicious_words):
+        return True, f'Подозрительное название набора: {set_name}'
+
+    return False, None
+
+
+def suspicious_link(m):
+    content = normalize_message(m) or ''
+
+    urls = re.findall(
+        r'(?:https?://|www\.)[^\s]+',
+        content,
+        flags=re.I
+    )
+
+    if not urls:
+        return False, None
+
+    suspicious_domains = (
+        'bit.ly',
+        'tinyurl.com',
+        'cutt.ly',
+        'is.gd',
+        't.co',
+        'rb.gy',
+        'shorturl.at'
+    )
+
+    suspicious_words = (
+        'password',
+        'verify-account',
+        'free-gift',
+        'free-nitro',
+        'login',
+        'wallet-connect',
+        'airdrop'
+    )
+
+    for url in urls:
+        lower_url = url.lower()
+
+        if any(domain in lower_url for domain in suspicious_domains):
+            return True, f'Обнаружена сокращённая ссылка: {url}'
+
+        if any(word in lower_url for word in suspicious_words):
+            return True, f'Подозрительный адрес: {url}'
+
+    return False, None
+
+
+def alert_system(m):
+    if not m or not m.from_user:
+        return
+
+    if m.chat.type not in ('group', 'supergroup'):
+        return
+
+    if m.from_user.is_bot:
+        return
+
+    if m.chat.id in test_chats:
+        return
+
+    register(m.from_user)
+
+    uid = m.from_user.id
+    current = time.time()
+
+    # 1. Четыре одинаковых сообщения подряд
+    content = normalize_message(m)
+
+    if content:
+        previous = alert_duplicates.get(uid)
+
+        if previous and previous.get('text') == content:
+            previous['count'] += 1
+        else:
+            alert_duplicates[uid] = {
+                'text': content,
+                'count': 1
+            }
+
+        duplicate_count = alert_duplicates[uid]['count']
+
+        if duplicate_count == ALERT_DUPLICATE_COUNT:
+            if alert_allowed(m, 'duplicate_spam'):
+                send_alert(
+                    'СПАМ — 4 ОДИНАКОВЫХ СООБЩЕНИЯ',
+                    m,
+                    f'Пользователь отправил одинаковое сообщение '
+                    f'{ALERT_DUPLICATE_COUNT} раза подряд: {content[:300]}'
+                )
+
+    # 2. Массовая рассылка
+    queue = alert_messages[uid]
+    queue.append(current)
+
+    while queue and current - queue[0] > ALERT_MASS_SECONDS:
+        queue.popleft()
+
+    if len(queue) >= ALERT_MASS_COUNT:
+        if alert_allowed(m, 'mass_spam'):
+            send_alert(
+                'МАССОВАЯ РАССЫЛКА',
+                m,
+                f'{len(queue)} сообщений за {ALERT_MASS_SECONDS} секунд.'
+            )
+
+    # 3. Подозрительные стикеры
+    is_suspicious, sticker_reason = suspicious_sticker(m)
+
+    if is_suspicious and alert_allowed(m, 'adult_sticker'):
+        send_alert(
+            'ПОДОЗРИТЕЛЬНЫЙ 18+ СТИКЕР',
+            m,
+            sticker_reason
+        )
+
+    # 4. Подозрительные ссылки
+    is_suspicious, link_reason = suspicious_link(m)
+
+    if is_suspicious and alert_allowed(m, 'suspicious_link'):
+        send_alert(
+            'ПОДОЗРИТЕЛЬНАЯ ССЫЛКА',
+            m,
+            link_reason
+        )
+
+
+@bot.message_handler(
+    func=lambda m: True,
+    content_types=[
+        'text', 'photo', 'video', 'document', 'audio',
+        'voice', 'sticker', 'animation', 'video_note',
+        'contact', 'location'
+    ]
+)
+def alert_monitor(m):
+    try:
+        alert_system(m)
+    except Exception as e:
+        print('Alert monitor error:', e)
 
 
 # ==================================================
@@ -324,9 +582,8 @@ def add_log(category, text, actor=None):
 
 def staff_text():
     groups = [
-        ('👑 ОВНЕР БОТА', {OWNER_ID}),
         ('👑 ГЛАВНЫЕ СОЗДАТЕЛИ', chiefs),
-        ('🖥 ТЕХОТДЕЛ', techs - {OWNER_ID}),
+        ('🖥 ТЕХОТДЕЛ', techs),
         ('🛡 АДМИНИСТРАТОРЫ', admins),
         ('🔰 МОДЕРАТОРЫ', moderators)
     ]
@@ -371,6 +628,9 @@ def find_user_id(value):
     for uid, data in users.items():
         if (data.get('username') or '').lower() == username:
             return int(uid)
+
+    if username == OWNER_USERNAME.lstrip('@').lower():
+        return OWNER_ID
 
     return None
 
@@ -549,8 +809,8 @@ def show_home(uid):
         role = get_role(uid)
 
         icon = (
-            '👑' if is_owner(uid) or is_chief(uid)
-            else '🖥️' if is_tech(uid)
+            '🖥️' if is_owner(uid) or is_tech(uid)
+            else '👑' if is_chief(uid)
             else '🛡️' if uid in admins
             else '🔰'
         )
@@ -589,64 +849,21 @@ def show_home(uid):
 # ИМИТАЦИЯ КРИТИЧЕСКОЙ ОШИБКИ
 # ==================================================
 
-ERROR_CODES = [
-    '0x7F3A9C21',
-    '0x00FF19A2',
-    '0x8821FA09',
-    '0x000F92A',
-    '0xA91C02FF',
-    '0xDEAD0042',
-    '0x91BC7710'
-]
-
-ERROR_LINES = [
-    'MEMORY_CORRUPTION: DETECTED',
-    'TG_API_RESPONSE: NULL',
-    'UNKNOWN_EXCEPTION',
-    'KERNEL_FAILURE',
-    'SYS_THREAD: TERMINATED',
-    'PROCESS_MEMORY: INVALID',
-    'CONNECTION_STATE: UNDEFINED',
-    'CORE_DUMP: FAILED',
-    'SYSTEM_THREAD: 0x00FF19A2',
-    'FATAL_EXCEPTION: 0x8821'
-]
-
-
 def make_error():
-    lines = [
-        '[ERR_' + random.choice(ERROR_CODES) + ']',
-        '0x' + ''.join(
-            random.choices('0123456789ABCDEF', k=8)
-        ) + ' // UNKNOWN_EXCEPTION'
-    ]
-
-    lines.extend(random.sample(ERROR_LINES, 5))
-
-    lines.extend([
-        'x' + ''.join(
-            random.choices('0123456789ABCDEF', k=8)
-        ) + '::FATAL_001',
-        'KERNEL_FAILURE_' + random.choice(ERROR_CODES),
-        'CONNECTION_LOST...'
-    ])
-
-    return '\n'.join(lines)
+    return '''[ERR_0x91BC7710]
+0x4A03F408 // UNKNOWN_EXCEPTION
+CORE_DUMP: FAILED
+SYSTEM_THREAD: 0x00FF19A2
+CONNECTION_STATE: UNDEFINED
+UNKNOWN_EXCEPTION
+KERNEL_FAILURE
+xE73DCB31::FATAL_001
+KERNEL_FAILURE_0x91BC7710
+CONNECTION_LOST...'''
 
 
 def outage_message():
-    return (
-        '⚠️ <b>TELEGRAM BOT — CRITICAL ERROR</b>\n'
-        '━━━━━━━━━━━━━━━━━━━━\n\n'
-        '🔴 <b>SYSTEM FAILURE DETECTED</b>\n'
-        'Ошибка ядра. Работа бота аварийно остановлена.\n\n'
-        '<pre>' + safe(make_error()) + '</pre>\n'
-        '━━━━━━━━━━━━━━━━━━━━\n'
-        '⚠️ <b>BOT PROCESS TERMINATED</b>\n'
-        'Код остановлен из-за неизвестной критической ошибки.\n\n'
-        'ERROR ID: ' +
-        ''.join(random.choices('0123456789ABCDEF', k=12))
-    )
+    return '<pre>' + safe(make_error()) + '</pre>'
 
 
 def interaction_eligible(m):
@@ -949,7 +1166,7 @@ def moderation_commands(m):
 
     if cmd in ('unban', 'unmute', 'unwarn'):
         if cmd == 'unban' and level(m.from_user.id) < 4:
-            return bot.reply_to(m, '⛔ Разбан доступен овнеру и главному создателю.')
+            return bot.reply_to(m, '⛔ Разбан доступен только уполномоченному техотделу.')
 
         if cmd == 'unwarn' and level(m.from_user.id) < 2:
             return bot.reply_to(m, '⛔ Недостаточно прав.')
@@ -1032,7 +1249,7 @@ def moderation_commands(m):
 
     if cmd in ('ban', 'mute'):
         if cmd == 'ban' and level(m.from_user.id) < 4:
-            return bot.reply_to(m, '⛔ Бан доступен овнеру и главному создателю.')
+            return bot.reply_to(m, '⛔ Бан доступен только уполномоченному техотделу.')
 
         if cmd == 'mute' and level(m.from_user.id) < 1:
             return bot.reply_to(m, '⛔ Недостаточно прав.')
@@ -1319,7 +1536,8 @@ COMMANDS_TEXT = '''📚 <b>КОМАНДЫ БОТА</b>
 <code>demote @user 1</code> — понизить уровень
 Уровни: 0 — игрок, 1 — модератор,
 2 — администратор, 3 — техотдел,
-4 — овнер, 5 — главный создатель.
+4 — расширенные права техотдела,
+5 — главный создатель.
 
 📊 <b>ОБЩИЕ</b>
 <code>статус</code> — статус сервера
@@ -1548,7 +1766,6 @@ def callbacks(c):
 
     register(c.from_user)
 
-    # Управление имитацией сбоя доступно трём категориям.
     if data == 'toggle_outage':
         if not can_control_outage(uid):
             return bot.answer_callback_query(
@@ -1590,7 +1807,6 @@ def callbacks(c):
         )
         return
 
-    # Во время сбоя разрешаем только управление режимом.
     if outage_enabled and outage_until > time.time():
         if not can_control_outage(uid):
             return bot.answer_callback_query(
@@ -1599,7 +1815,6 @@ def callbacks(c):
                 show_alert=True
             )
 
-    # Случайная ошибка при нажатии кнопки.
     elif outage_enabled and random.random() < OUTAGE_CHANCE:
         outage_until = int(time.time()) + OUTAGE_SECONDS
         save_data()
@@ -1974,9 +2189,13 @@ def main():
     print(
         'Bot started. '
         'Staff system enabled. '
+        'Alert system enabled. '
         'Fake outage system enabled. '
         'Games and economy disabled.'
     )
+
+    if not ALERT_CHAT_ID:
+        print('ALERT_CHAT_ID is empty. Alert notifications are not being forwarded.')
 
     bot.infinity_polling(
         timeout=20,
