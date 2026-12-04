@@ -64,7 +64,6 @@ TZ = ZoneInfo('Europe/Moscow')
 OUTAGE_SECONDS = 600
 OUTAGE_CHANCE = 0.09
 
-# Значения по умолчанию (переопределяются через alert_settings)
 ALERT_DUPLICATE_COUNT = 4
 ALERT_MASS_COUNT = 8
 ALERT_MASS_SECONDS = 10
@@ -86,10 +85,8 @@ SEXUAL_SCORE_LIMIT = 0.65
 MAX_ANIMATION_FRAMES = 5
 ANIMATION_FRAME_INTERVAL = 0.5
 
-# Лимит одновременных проверок картинок
 image_semaphore = BoundedSemaphore(3)
 
-# Дедупликация обработанных сообщений (chat_id, message_id)
 PROCESSED_LIMIT = 5000
 processed_messages = OrderedDict()
 
@@ -117,7 +114,6 @@ waiting_admin = {}
 
 group_waiting_player = {}
 
-# Публикация из личных сообщений.
 publication_targets = {}
 waiting_publish = {}
 pending_publications = {}
@@ -140,7 +136,6 @@ alert_duplicates = {}
 alert_last_sent = {}
 alert_counts = defaultdict(int)
 
-# Настройки тревог (сохраняются в bot_data.json)
 alert_settings = {
     'enabled': True,
     'image_18plus': True,
@@ -151,12 +146,9 @@ alert_settings = {
     'repeat_cooldown': ALERT_REPEAT_SECONDS,
     'notify_chat_id': ADMIN_CHAT_ID,
     'notify_topic_id': COMPLAINTS_TOPIC_ID,
-    'trusted_users': [],
-    'trusted_roles': [3, 4, 5],
     'auto_warn': False,
 }
 
-# Дополнительная защита от повторных тревог.
 family_alert_last = {}
 image_alert_last = {}
 
@@ -343,10 +335,6 @@ def get_message_link(message):
     return None
 
 
-# ==================================================
-# ХЕЛПЕРЫ НАСТРОЕК ТРЕВОГ
-# ==================================================
-
 def get_notify_chat():
     return int(alert_settings.get('notify_chat_id', ADMIN_CHAT_ID))
 
@@ -360,15 +348,7 @@ def get_notify_topic():
     return value if value > 0 else None
 
 
-def is_trusted(uid):
-    if uid in alert_settings.get('trusted_users', []):
-        return True
-    roles = alert_settings.get('trusted_roles', [])
-    return level(uid) in roles
-
-
 def mark_processed(message):
-    """Возвращает True, если сообщение уже обрабатывалось (дубль апдейта)."""
     key = (message.chat.id, message.message_id)
     if key in processed_messages:
         return True
@@ -480,9 +460,10 @@ def load_data():
 
         publication_targets = data.get('publication_targets', {})
 
-        # Мержим настройки алертов с дефолтами
         saved_alerts = data.get('alert_settings', {})
         if isinstance(saved_alerts, dict):
+            saved_alerts.pop('trusted_users', None)
+            saved_alerts.pop('trusted_roles', None)
             alert_settings.update(saved_alerts)
 
         maintenance = bool(data.get('maintenance', False))
@@ -647,7 +628,6 @@ def alert_allowed(message, category):
 
 
 def send_alert(category, message, details, severity='medium'):
-    """severity: low / medium / high"""
     if not alert_settings.get('enabled', True):
         return
 
@@ -697,7 +677,6 @@ def send_alert(category, message, details, severity='medium'):
             print('Alert send with topic failed:', error)
 
         if not sent:
-            # Fallback: без темы
             try:
                 bot.send_message(
                     get_notify_chat(),
@@ -708,7 +687,6 @@ def send_alert(category, message, details, severity='medium'):
             except Exception as error:
                 print('Alert send fallback failed:', error)
 
-        # Авто-варн при high
         if severity == 'high' and alert_settings.get('auto_warn'):
             try:
                 apply_auto_warn(message, category)
@@ -843,7 +821,6 @@ def check_character_spam(message):
 
 
 def check_nonsense(message):
-    """Бессмысленный набор символов (низкая доля гласных, высокая энтропия)."""
     content = message.text or ''
 
     if len(content) < 20:
@@ -870,13 +847,11 @@ def check_nonsense(message):
 
 
 def check_spaced_letters(message):
-    """Обход фильтров через пробелы между буквами: п р и в е т"""
     content = message.text or ''
 
     if len(content) < 15:
         return
 
-    # Ищем последовательность одиночных букв через пробел
     match = re.search(r'(?:\b[а-яa-z]\b\s*){5,}', content.lower())
     if match:
         if alert_allowed(message, 'spaced_letters'):
@@ -1080,11 +1055,6 @@ def extract_video_frames(data, extension):
 
 
 def extract_tgs_frames(data):
-    """
-    TGS — gzip JSON Lottie. Пытаемся отрендерить через rlottie-python.
-    Если библиотека недоступна или рендер падает — возвращаем ошибку,
-    чтобы вызывающий код знал, что проверка НЕ пройдена.
-    """
     try:
         decoded = gzip.decompress(data)
     except Exception as error:
@@ -1145,7 +1115,6 @@ def extract_tgs_frames(data):
 def get_image_from_message(message):
     content_type = message.content_type
     file_id = None
-    extra = ''
 
     if content_type == 'sticker':
         sticker = message.sticker
@@ -1163,7 +1132,6 @@ def get_image_from_message(message):
             return extract_video_frames(file_data, '.webm')
 
         file_id = sticker.file_id
-        extra = f' [sticker:{sticker.emoji or "?"}]'
 
     elif content_type == 'photo':
         if message.photo:
@@ -1357,8 +1325,6 @@ def check_one_image(message, image_data, mime):
     vision_result, vision_error = openai_vision_image(image_data, mime)
     moderation_result, moderation_error = openai_moderate_image(image_data, mime)
 
-    reported = False
-
     if vision_result:
         if (vision_result['nudity'] and vision_result['confidence'] >= 0.55):
             if alert_allowed(message, 'adult_image'):
@@ -1370,7 +1336,6 @@ def check_one_image(message, image_data, mime):
                      'Требуется ручная проверка.'),
                     severity='high'
                 )
-                reported = True
 
     if moderation_result:
         sexual_score = moderation_result['sexual_score']
@@ -1383,7 +1348,6 @@ def check_one_image(message, image_data, mime):
                     f'Оценка sexual: {sexual_score:.3f}. Требуется ручная проверка.',
                     severity='high'
                 )
-                reported = True
 
         if moderation_result['sexual_minors']:
             if alert_allowed(message, 'sexual_minors'):
@@ -1394,10 +1358,8 @@ def check_one_image(message, image_data, mime):
                     'Требуется немедленная проверка администрацией.',
                     severity='high'
                 )
-                reported = True
 
     if not vision_result and not moderation_result:
-        # Оба сервиса недоступны — честно сообщаем, что проверка не прошла
         print('Image check failed:',
               'vision:', vision_error,
               'moderation:', moderation_error)
@@ -1409,7 +1371,6 @@ def image_moderation_worker(message):
 
         if error:
             print('Image moderation:', error)
-            # Сообщаем админу, что проверить не удалось (только если 18+ включено)
             if alert_settings.get('image_18plus', True) and alert_allowed(message, 'image_check_failed'):
                 send_alert(
                     'НЕ УДАЛОСЬ ПРОВЕРИТЬ ИЗОБРАЖЕНИЕ',
@@ -1495,10 +1456,6 @@ def alert_system(message):
     if not alert_settings.get('enabled', True):
         return
 
-    if is_trusted(message.from_user.id):
-        return
-
-    # Защита от дублей апдейтов
     if mark_processed(message):
         return
 
@@ -2959,8 +2916,6 @@ def show_alert_settings(uid):
         f'📊 Флуд: {s.get("mass_threshold")} сообщений за {s.get("mass_seconds")} сек\n'
         f'⏱ Кулдаун: {s.get("repeat_cooldown")} сек\n'
         f'📢 Уведомления: чат {s.get("notify_chat_id")}, тема {s.get("notify_topic_id") or "нет"}\n'
-        f'👥 Доверенные ID: {s.get("trusted_users") or "нет"}\n'
-        f'🛡 Доверенные роли: {s.get("trusted_roles")}\n'
     )
     bot.send_message(
         uid,
@@ -3541,6 +3496,14 @@ def run_web():
     )
 
 
+def _tgs_available():
+    try:
+        from rlottie_python import LottieAnimation  # noqa
+        return True
+    except ImportError:
+        return False
+
+
 def main():
     load_data()
 
@@ -3582,14 +3545,6 @@ def main():
         long_polling_timeout=10,
         skip_pending=True
     )
-
-
-def _tgs_available():
-    try:
-        from rlottie_python import LottieAnimation  # noqa
-        return True
-    except ImportError:
-        return False
 
 
 if __name__ == '__main__':
