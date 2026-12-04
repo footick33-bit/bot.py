@@ -1,11 +1,16 @@
 import os
 import re
+import io
 import json
 import html
 import time
+import gzip
+import shutil
+import base64
 import logging
 import random
-import base64
+import tempfile
+import subprocess
 import urllib.request
 import urllib.error
 
@@ -69,9 +74,16 @@ REPEATED_CHAR_COUNT = 15
 MAX_ALERT_TEXT = 300
 
 OPENAI_MODERATION_URL = 'https://api.openai.com/v1/moderations'
+OPENAI_VISION_URL = 'https://api.openai.com/v1/chat/completions'
+
 OPENAI_MODEL = 'omni-moderation-latest'
+VISION_MODEL = 'gpt-4o-mini'
+
 IMAGE_MAX_SIZE = 20 * 1024 * 1024
 SEXUAL_SCORE_LIMIT = 0.65
+
+MAX_ANIMATION_FRAMES = 5
+ANIMATION_FRAME_INTERVAL = 0.5
 
 image_semaphore = BoundedSemaphore(3)
 
@@ -97,8 +109,12 @@ message_logs = []
 waiting_player = {}
 waiting_admin = {}
 
-# Отдельные состояния обращений из групп.
 group_waiting_player = {}
+
+# Публикация из личных сообщений.
+publication_targets = {}
+waiting_publish = {}
+pending_publications = {}
 
 test_chats = set()
 
@@ -113,10 +129,14 @@ outage_enabled = False
 
 legacy = {}
 
-alert_messages = defaultdict(lambda: deque(maxlen=30))
+alert_messages = defaultdict(lambda: deque(maxlen=50))
 alert_duplicates = {}
 alert_last_sent = {}
 alert_counts = defaultdict(int)
+
+# Дополнительная защита от повторных тревог.
+family_alert_last = {}
+image_alert_last = {}
 
 
 # ==================================================
@@ -198,6 +218,10 @@ def can_staff(uid):
     return is_owner(uid) or is_chief(uid)
 
 
+def can_publish(uid):
+    return is_owner(uid) or is_chief(uid)
+
+
 def can_control_outage(uid):
     return is_owner(uid) or is_chief(uid) or is_tech(uid)
 
@@ -248,13 +272,6 @@ def get_role(uid):
     return roles.get(level(uid), 'Игрок')
 
 
-def admin_destination():
-    return {
-        'chat_id': ADMIN_CHAT_ID,
-        'message_thread_id': COMPLAINTS_TOPIC_ID
-    }
-
-
 def staff_ping(text):
     try:
         bot.send_message(
@@ -268,7 +285,6 @@ def staff_ping(text):
 
 
 def send_user_result(message, text, parse_mode=None):
-    """Отвечает там, откуда пользователь начал обращение."""
     try:
         if message.chat.type in ('group', 'supergroup'):
             bot.reply_to(message, text, parse_mode=parse_mode)
@@ -280,6 +296,29 @@ def send_user_result(message, text, parse_mode=None):
             )
     except Exception as error:
         print('User notification error:', error)
+
+
+def get_message_link(message):
+    try:
+        if message.chat.username:
+            return (
+                f'https://t.me/{message.chat.username}/'
+                f'{message.message_id}'
+            )
+
+        chat_id = str(message.chat.id)
+
+        if chat_id.startswith('-100'):
+            short_id = chat_id[4:]
+            return (
+                f'https://t.me/c/{short_id}/'
+                f'{message.message_id}'
+            )
+
+    except Exception:
+        pass
+
+    return None
 
 
 # ==================================================
@@ -307,7 +346,8 @@ def save_data():
             'moderation': moderation,
             'status': server_status,
             'outage_until': outage_until,
-            'outage_enabled': outage_enabled
+            'outage_enabled': outage_enabled,
+            'publication_targets': publication_targets
         }
 
         for key, value in legacy.items():
@@ -322,7 +362,12 @@ def save_data():
 
         try:
             with open(temporary_file, 'w', encoding='utf-8') as file:
-                json.dump(data, file, ensure_ascii=False, indent=2)
+                json.dump(
+                    data,
+                    file,
+                    ensure_ascii=False,
+                    indent=2
+                )
 
             os.replace(temporary_file, DATA_FILE)
 
@@ -334,6 +379,7 @@ def load_data():
     global maintenance, sleeping, moderation
     global server_status, legacy
     global outage_until, outage_enabled
+    global publication_targets
 
     admins.update(FORCED_ADMINS)
     chiefs.update(FORCED_CHIEFS)
@@ -373,6 +419,8 @@ def load_data():
         action_logs.extend(data.get('actions', []))
         message_logs.extend(data.get('messages', []))
         test_chats.update(map(int, data.get('test_chats', [])))
+
+        publication_targets = data.get('publication_targets', {})
 
         maintenance = bool(data.get('maintenance', False))
         sleeping = bool(data.get('sleep', False))
@@ -539,6 +587,8 @@ def send_alert(category, message, details):
     alert_counts[uid] += 1
 
     try:
+        link = get_message_link(message)
+
         text = (
             '🚨 <b>СИСТЕМА ТРЕВОГИ</b>\n'
             '━━━━━━━━━━━━━━━━━━\n'
@@ -550,15 +600,26 @@ def send_alert(category, message, details):
             f'🕒 Время: {now()}\n'
             f'📊 Тревог пользователя: {alert_counts[uid]}\n'
             '━━━━━━━━━━━━━━━━━━\n'
-            f'📝 Подробности: {safe(details)}\n'
-            '🔎 Требуется проверка администрации.'
+            f'📝 Подробности: {safe(details)}'
         )
+
+        keyboard = None
+
+        if link:
+            keyboard = types.InlineKeyboardMarkup()
+            keyboard.add(
+                types.InlineKeyboardButton(
+                    '🔎 Перейти к сообщению',
+                    url=link
+                )
+            )
 
         bot.send_message(
             ADMIN_CHAT_ID,
             text,
             parse_mode='HTML',
-            message_thread_id=COMPLAINTS_TOPIC_ID
+            message_thread_id=COMPLAINTS_TOPIC_ID,
+            reply_markup=keyboard
         )
 
     except Exception as error:
@@ -567,7 +628,7 @@ def send_alert(category, message, details):
 
 def normalize_message(message):
     content = message.text or message.caption or ''
-    content = content.lower().strip()
+    content = content.lower().strip().replace('ё', 'е')
     content = re.sub(r'\s+', ' ', content)
     content = re.sub(r'[^\w\s]', '', content)
     return content.strip()
@@ -667,6 +728,74 @@ def check_character_spam(message):
         )
 
 
+# ==================================================
+# ОСКОРБЛЕНИЯ СЕМЬИ
+# ==================================================
+
+def normalize_family_text(text):
+    text = (text or '').lower().replace('ё', 'е')
+
+    replacements = {
+        '0': 'о',
+        '3': 'з',
+        '4': 'ч',
+        '6': 'б',
+        '1': 'и',
+        '@': 'а',
+        '$': 'с'
+    }
+
+    for old, new in replacements.items():
+        text = text.replace(old, new)
+
+    text = re.sub(r'[^а-яa-z0-9\s]', ' ', text)
+    text = re.sub(r'\s+', ' ', text)
+
+    return text.strip()
+
+
+FAMILY_PATTERNS = [
+    r'\b(?:я|мы)\s+(?:тебя\s+)?(?:ебал|ебу|выебал|выебу)\s+'
+    r'(?:твою\s+)?(?:мать|маму|мамку|мамашу)\b',
+
+    r'\b(?:твою|твоей)\s+(?:мать|маму|мамку|мамашу)\b',
+
+    r'\b(?:мать|мама|мамка|мамаша)\s+'
+    r'(?:твоя|твою|твоей)\b',
+
+    r'\b(?:твоя|твою|твоей)\s+'
+    r'(?:семья|семью|родня|мать|мама|отец|папа)\s+'
+    r'(?:мертва|мертв|умерла|сдохла|сдохли)\b',
+
+    r'\b(?:сдохни|умри)\s+'
+    r'(?:ты|твоя\s+семья|твоя\s+мать)\b'
+]
+
+
+def check_family_insults(message):
+    content = normalize_family_text(
+        message.text or message.caption or ''
+    )
+
+    if not content:
+        return
+
+    for pattern in FAMILY_PATTERNS:
+        if re.search(pattern, content):
+            if alert_allowed(message, 'family_insult'):
+                send_alert(
+                    'ВОЗМОЖНОЕ ОСКОРБЛЕНИЕ СЕМЬИ',
+                    message,
+                    'Обнаружена фраза, похожая на оскорбление родственников. '
+                    'Нужна ручная проверка контекста.'
+                )
+            return
+
+
+# ==================================================
+# ПОДОЗРИТЕЛЬНЫЕ ССЫЛКИ
+# ==================================================
+
 def suspicious_link(message):
     content = message.text or message.caption or ''
 
@@ -699,68 +828,175 @@ def suspicious_link(message):
 
 
 # ==================================================
-# OPENAI — ПРОВЕРКА ИЗОБРАЖЕНИЙ
+# СКАЧИВАНИЕ ИЗОБРАЖЕНИЙ
 # ==================================================
 
+def download_telegram_file(file_id):
+    file_info = bot.get_file(file_id)
+
+    if file_info.file_size and file_info.file_size > IMAGE_MAX_SIZE:
+        return None, None, 'Файл превышает лимит 20 МБ.'
+
+    file_data = bot.download_file(file_info.file_path)
+
+    if not file_data:
+        return None, None, 'Не удалось скачать файл.'
+
+    if len(file_data) > IMAGE_MAX_SIZE:
+        return None, None, 'Файл превышает лимит 20 МБ.'
+
+    extension = os.path.splitext(file_info.file_path)[1].lower()
+
+    mime = {
+        '.webp': 'image/webp',
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg'
+    }.get(extension, 'image/jpeg')
+
+    return file_data, mime, None
+
+
+def extract_video_frames(data, extension):
+    ffmpeg = shutil.which('ffmpeg')
+
+    if not ffmpeg:
+        return [], 'FFmpeg не установлен.'
+
+    frames = []
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        input_path = os.path.join(temp_dir, 'input' + extension)
+
+        with open(input_path, 'wb') as file:
+            file.write(data)
+
+        for index in range(MAX_ANIMATION_FRAMES):
+            output_path = os.path.join(
+                temp_dir,
+                f'frame_{index}.jpg'
+            )
+
+            timestamp = index * ANIMATION_FRAME_INTERVAL
+
+            command = [
+                ffmpeg,
+                '-y',
+                '-ss', str(timestamp),
+                '-i', input_path,
+                '-frames:v', '1',
+                '-vf', 'scale=1024:-1',
+                '-q:v', '5',
+                output_path
+            ]
+
+            try:
+                subprocess.run(
+                    command,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=15,
+                    check=False
+                )
+
+                if os.path.exists(output_path):
+                    with open(output_path, 'rb') as file:
+                        frame = file.read()
+
+                    if frame:
+                        frames.append((frame, 'image/jpeg'))
+
+            except Exception as error:
+                print('Frame extraction error:', error)
+
+    return frames, None
+
+
 def get_image_from_message(message):
+    content_type = message.content_type
     file_id = None
 
-    if message.content_type == 'sticker':
+    if content_type == 'sticker':
         sticker = message.sticker
 
         if getattr(sticker, 'is_animated', False):
-            return None, 'Анимированный TGS-стикер пропущен.'
+            file_data, mime, error = download_telegram_file(
+                sticker.file_id
+            )
+
+            if error:
+                return [], error
+
+            return extract_tgs_frames(file_data)
 
         if getattr(sticker, 'is_video', False):
-            return None, 'Видео-стикер WEBM пропущен.'
+            file_data, mime, error = download_telegram_file(
+                sticker.file_id
+            )
+
+            if error:
+                return [], error
+
+            return extract_video_frames(file_data, '.webm')
 
         file_id = sticker.file_id
 
-    elif message.content_type == 'photo':
+    elif content_type == 'photo':
         if message.photo:
             file_id = message.photo[-1].file_id
 
-    elif message.content_type == 'document':
+    elif content_type == 'document':
         document = message.document
 
-        if document and (document.mime_type or '').startswith('image/'):
+        if document and (
+            (document.mime_type or '').startswith('image/')
+        ):
             file_id = document.file_id
 
-    elif message.content_type == 'animation':
-        return None, 'GIF-анимация пропущена.'
+    elif content_type == 'animation':
+        file_id = message.animation.file_id
 
     if not file_id:
-        return None, None
+        return [], None
 
+    data, mime, error = download_telegram_file(file_id)
+
+    if error:
+        return [], error
+
+    if content_type == 'animation':
+        return extract_video_frames(data, '.mp4')
+
+    return [(data, mime)], None
+
+
+def extract_tgs_frames(data):
+    """
+    TGS — gzip JSON Lottie.
+
+    Если в окружении установлен подходящий Lottie-рендерер,
+    его можно подключить отдельно. Без него проверка не объявляется
+    успешной и стикер пропускается с записью в лог.
+    """
     try:
-        file_info = bot.get_file(file_id)
+        decoded = gzip.decompress(data)
+        json.loads(decoded.decode('utf-8'))
 
-        if file_info.file_size and file_info.file_size > IMAGE_MAX_SIZE:
-            return None, 'Файл превышает лимит 20 МБ.'
+        print(
+            'TGS sticker detected. '
+            'Lottie renderer is not configured; sticker skipped.'
+        )
 
-        file_data = bot.download_file(file_info.file_path)
-
-        if not file_data:
-            return None, 'Не удалось скачать изображение.'
-
-        if len(file_data) > IMAGE_MAX_SIZE:
-            return None, 'Файл превышает лимит 20 МБ.'
-
-        extension = os.path.splitext(file_info.file_path)[1].lower()
-
-        mime = {
-            '.webp': 'image/webp',
-            '.png': 'image/png',
-            '.jpg': 'image/jpeg',
-            '.jpeg': 'image/jpeg'
-        }.get(extension, 'image/jpeg')
-
-        return (file_data, mime), None
+        return [], 'Для TGS не настроен Lottie-рендерер.'
 
     except Exception as error:
-        print('Telegram image download error:', error)
-        return None, 'Ошибка скачивания изображения.'
+        print('TGS decode error:', error)
+        return [], 'Не удалось обработать TGS-стикер.'
 
+
+# ==================================================
+# OPENAI — MODERATION
+# ==================================================
 
 def openai_moderate_image(image_data, mime):
     if not OPENAI_API_KEY:
@@ -788,7 +1024,7 @@ def openai_moderate_image(image_data, mime):
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=40) as response:
             result = json.loads(response.read().decode('utf-8'))
 
         results = result.get('results', [])
@@ -816,7 +1052,7 @@ def openai_moderate_image(image_data, mime):
         except Exception:
             pass
 
-        print('OpenAI HTTP error:', error.code, body)
+        print('OpenAI moderation HTTP error:', error.code, body)
         return None, f'OpenAI HTTP {error.code}'
 
     except Exception as error:
@@ -824,41 +1060,184 @@ def openai_moderate_image(image_data, mime):
         return None, str(error)[:200]
 
 
-def image_moderation_worker(message):
+# ==================================================
+# OPENAI — VISION
+# ==================================================
+
+def openai_vision_image(image_data, mime):
+    if not OPENAI_API_KEY:
+        return None, 'OPENAI_API_KEY не задан.'
+
+    encoded = base64.b64encode(image_data).decode('ascii')
+    data_url = f'data:{mime};base64,{encoded}'
+
+    payload = {
+        'model': VISION_MODEL,
+        'temperature': 0,
+        'response_format': {'type': 'json_object'},
+        'messages': [
+            {
+                'role': 'system',
+                'content': (
+                    'Ты система предварительной проверки изображений '
+                    'для модерации Telegram-группы. '
+                    'Определи, присутствует ли на изображении '
+                    'явная или частичная нагота. '
+                    'Учитывай обнажённые гениталии, соски, обнажённую '
+                    'грудь и обнажённые ягодицы. '
+                    'Обычное нижнее бельё и купальники сами по себе '
+                    'не являются основанием для отметки. '
+                    'Не делай вывод о возрасте человека по внешности. '
+                    'Не придумывай детали. '
+                    'Верни JSON с полями nudity (boolean), '
+                    'reason (короткое объяснение), confidence (0..1).'
+                )
+            },
+            {
+                'role': 'user',
+                'content': [
+                    {
+                        'type': 'text',
+                        'text': 'Проверь изображение.'
+                    },
+                    {
+                        'type': 'image_url',
+                        'image_url': {
+                            'url': data_url,
+                            'detail': 'high'
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+
+    request = urllib.request.Request(
+        OPENAI_VISION_URL,
+        data=json.dumps(payload).encode('utf-8'),
+        headers={
+            'Authorization': f'Bearer {OPENAI_API_KEY}',
+            'Content-Type': 'application/json'
+        },
+        method='POST'
+    )
+
     try:
-        image_result, download_error = get_image_from_message(message)
+        with urllib.request.urlopen(request, timeout=60) as response:
+            result = json.loads(response.read().decode('utf-8'))
 
-        if not image_result:
-            if download_error:
-                print('Image moderation skipped:', download_error)
-            return
+        content = (
+            result.get('choices', [{}])[0]
+            .get('message', {})
+            .get('content', '')
+        )
 
-        image_data, mime = image_result
-        result, error = openai_moderate_image(image_data, mime)
+        parsed = json.loads(content)
 
-        if error or not result:
-            print('Image moderation failed:', error)
-            return
+        return {
+            'nudity': bool(parsed.get('nudity')),
+            'reason': str(parsed.get('reason', 'Не указано'))[:300],
+            'confidence': float(parsed.get('confidence', 0) or 0)
+        }, None
 
-        sexual_score = result['sexual_score']
+    except urllib.error.HTTPError as error:
+        body = ''
 
-        if result['sexual'] or sexual_score >= SEXUAL_SCORE_LIMIT:
+        try:
+            body = error.read().decode('utf-8')[:500]
+        except Exception:
+            pass
+
+        print('OpenAI Vision HTTP error:', error.code, body)
+        return None, f'OpenAI Vision HTTP {error.code}'
+
+    except Exception as error:
+        print('OpenAI Vision error:', error)
+        return None, str(error)[:200]
+
+
+# ==================================================
+# ПРОВЕРКА ИЗОБРАЖЕНИЙ
+# ==================================================
+
+def check_one_image(message, image_data, mime):
+    vision_result, vision_error = openai_vision_image(
+        image_data,
+        mime
+    )
+
+    moderation_result, moderation_error = openai_moderate_image(
+        image_data,
+        mime
+    )
+
+    if vision_result:
+        if (
+            vision_result['nudity']
+            and vision_result['confidence'] >= 0.55
+        ):
             if alert_allowed(message, 'adult_image'):
                 send_alert(
-                    'ВОЗМОЖНЫЙ 18+ КОНТЕНТ — ПРОВЕРКА ИЗОБРАЖЕНИЯ',
+                    'ВОЗМОЖНЫЙ 18+ КОНТЕНТ — VISION',
                     message,
-                    f'OpenAI обнаружил признаки сексуального контента. '
-                    f'Оценка: {sexual_score:.3f}. Нужна ручная проверка.'
+                    (
+                        f'Причина: {vision_result["reason"]}. '
+                        f'Уверенность модели: '
+                        f'{vision_result["confidence"]:.2f}. '
+                        'Требуется ручная проверка.'
+                    )
                 )
 
-        if result['sexual_minors']:
+    elif vision_error:
+        print('Vision unavailable:', vision_error)
+
+    if moderation_result:
+        sexual_score = moderation_result['sexual_score']
+
+        if (
+            moderation_result['sexual']
+            or sexual_score >= SEXUAL_SCORE_LIMIT
+        ):
+            if alert_allowed(message, 'adult_image_moderation'):
+                send_alert(
+                    'ВОЗМОЖНЫЙ 18+ КОНТЕНТ — MODERATION',
+                    message,
+                    (
+                        f'Оценка sexual: {sexual_score:.3f}. '
+                        'Требуется ручная проверка.'
+                    )
+                )
+
+        if moderation_result['sexual_minors']:
             if alert_allowed(message, 'sexual_minors'):
                 send_alert(
-                    'СРОЧНАЯ ПРОВЕРКА — КАТЕГОРИЯ SEXUAL/MINORS',
+                    'СРОЧНАЯ ПРОВЕРКА — SEXUAL/MINORS',
                     message,
-                    'Модель отметила категорию sexual/minors. '
-                    'Необходимо немедленно проверить сообщение.'
+                    (
+                        'Модель отметила категорию sexual/minors. '
+                        'Требуется немедленная проверка администрацией.'
+                    )
                 )
+
+    elif moderation_error:
+        print('Moderation unavailable:', moderation_error)
+
+
+def image_moderation_worker(message):
+    try:
+        frames, error = get_image_from_message(message)
+
+        if error:
+            print('Image moderation:', error)
+
+        if not frames:
+            return
+
+        for image_data, mime in frames:
+            try:
+                check_one_image(message, image_data, mime)
+            except Exception as error:
+                print('Single image check error:', error)
 
     except Exception as error:
         print('Image worker error:', error)
@@ -887,6 +1266,27 @@ def start_image_check(message):
         print('Cannot start image moderation:', error)
 
 
+# ==================================================
+# ГЛАВНЫЙ МОНИТОР ТРЕВОГИ
+# ==================================================
+
+@bot.message_handler(
+    func=lambda m: True,
+    content_types=[
+        'text', 'photo', 'video', 'document', 'audio',
+        'voice', 'sticker', 'animation', 'video_note',
+        'contact', 'location'
+    ]
+)
+def alert_monitor(message):
+    try:
+        alert_system(message)
+    except Exception as error:
+        print('Alert monitor error:', error)
+
+    return ContinueHandling()
+
+
 def alert_system(message):
     if not message or not message.from_user:
         return
@@ -906,31 +1306,21 @@ def alert_system(message):
     check_repeated_words(message)
     check_mass_spam(message)
     check_character_spam(message)
+    check_family_insults(message)
 
     link_reason = suspicious_link(message)
 
     if link_reason and alert_allowed(message, 'suspicious_link'):
-        send_alert('ПОДОЗРИТЕЛЬНАЯ ССЫЛКА', message, link_reason)
+        send_alert(
+            'ПОДОЗРИТЕЛЬНАЯ ССЫЛКА',
+            message,
+            link_reason
+        )
 
-    if message.content_type in ('sticker', 'photo', 'document'):
+    if message.content_type in (
+        'sticker', 'photo', 'document', 'animation'
+    ):
         start_image_check(message)
-
-
-@bot.message_handler(
-    func=lambda m: True,
-    content_types=[
-        'text', 'photo', 'video', 'document', 'audio',
-        'voice', 'sticker', 'animation', 'video_note',
-        'contact', 'location'
-    ]
-)
-def alert_monitor(message):
-    try:
-        alert_system(message)
-    except Exception as error:
-        print('Alert monitor error:', error)
-
-    return ContinueHandling()
 
 
 # ==================================================
@@ -999,6 +1389,14 @@ def admin_kb(uid):
         )
     )
 
+    if can_publish(uid):
+        keyboard.add(
+            types.InlineKeyboardButton(
+                '📢 Сообщение в группу',
+                callback_data='pub_start'
+            )
+        )
+
     keyboard.add(
         types.InlineKeyboardButton('📚 Команды', callback_data='a_commands')
     )
@@ -1066,6 +1464,194 @@ def settings_kb(uid):
     keyboard.add(types.InlineKeyboardButton('⬅️ Назад', callback_data='home'))
 
     return keyboard
+
+
+# ==================================================
+# ПУБЛИКАЦИЯ В ГРУППЫ И ТЕМЫ
+# ==================================================
+
+def publication_register_topic(message):
+    uid = message.from_user.id
+
+    if not can_publish(uid):
+        return bot.reply_to(message, '⛔ Недостаточно прав.')
+
+    if message.chat.type not in ('group', 'supergroup'):
+        return
+
+    chat_id = str(message.chat.id)
+    thread_id = getattr(message, 'message_thread_id', None) or 0
+
+    title = message.chat.title or str(message.chat.id)
+
+    topic_name = (
+        'Основная тема'
+        if thread_id == 0
+        else f'Тема {thread_id}'
+    )
+
+    publication_targets.setdefault(chat_id, {
+        'title': title,
+        'topics': {}
+    })
+
+    publication_targets[chat_id]['title'] = title
+
+    publication_targets[chat_id]['topics'][str(thread_id)] = {
+        'name': topic_name,
+        'thread_id': thread_id
+    }
+
+    save_data()
+
+    bot.reply_to(
+        message,
+        '✅ Группа и тема сохранены для публикации.\n'
+        f'Группа: {safe(title)}\n'
+        f'Тема: {safe(topic_name)}'
+    )
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.chat.type in ('group', 'supergroup')
+        and m.text
+        and m.text.strip().lower() == 'добавить тему'
+    )
+)
+def add_publication_topic(message):
+    publication_register_topic(message)
+
+
+def publication_groups_keyboard():
+    keyboard = types.InlineKeyboardMarkup()
+
+    for chat_id, item in publication_targets.items():
+        keyboard.add(
+            types.InlineKeyboardButton(
+                item.get('title', chat_id)[:60],
+                callback_data=f'pub_group_{chat_id}'
+            )
+        )
+
+    keyboard.add(
+        types.InlineKeyboardButton(
+            '❌ Отмена',
+            callback_data='pub_cancel'
+        )
+    )
+
+    return keyboard
+
+
+def publication_topics_keyboard(chat_id):
+    keyboard = types.InlineKeyboardMarkup()
+
+    item = publication_targets.get(str(chat_id), {})
+
+    for thread_id, topic in item.get('topics', {}).items():
+        keyboard.add(
+            types.InlineKeyboardButton(
+                topic.get('name', 'Тема')[:60],
+                callback_data=f'pub_topic_{chat_id}_{thread_id}'
+            )
+        )
+
+    keyboard.add(
+        types.InlineKeyboardButton(
+            '⬅️ Назад',
+            callback_data='pub_start'
+        )
+    )
+
+    return keyboard
+
+
+def start_publication(uid):
+    if not can_publish(uid):
+        return bot.send_message(uid, '⛔ Недостаточно прав.')
+
+    if not publication_targets:
+        return bot.send_message(
+            uid,
+            '📢 Пока нет зарегистрированных групп и тем.\n\n'
+            'Чтобы добавить тему, откройте нужную группу и отправьте '
+            'команду «добавить тему» от имени владельца или главного создателя.'
+        )
+
+    bot.send_message(
+        uid,
+        '📢 <b>ПУБЛИКАЦИЯ</b>\n\nВыберите группу:',
+        parse_mode='HTML',
+        reply_markup=publication_groups_keyboard()
+    )
+
+
+def cancel_publication(uid):
+    waiting_publish.pop(uid, None)
+    pending_publications.pop(uid, None)
+
+
+def publication_receive(message):
+    uid = message.from_user.id
+
+    if not can_publish(uid):
+        cancel_publication(uid)
+        return
+
+    state = waiting_publish.get(uid)
+
+    if not state:
+        return
+
+    if message.content_type == 'text':
+        if message.text.strip().lower() == 'отмена':
+            cancel_publication(uid)
+            return bot.reply_to(message, '✅ Публикация отменена.')
+
+    target_chat = state['chat_id']
+    thread_id = state['thread_id']
+
+    pending_publications[uid] = {
+        'source_chat': message.chat.id,
+        'source_message': message.message_id,
+        'target_chat': target_chat,
+        'thread_id': thread_id
+    }
+
+    waiting_publish.pop(uid, None)
+
+    keyboard = types.InlineKeyboardMarkup()
+
+    keyboard.add(
+        types.InlineKeyboardButton(
+            '✅ Опубликовать',
+            callback_data='pub_confirm'
+        ),
+        types.InlineKeyboardButton(
+            '❌ Отмена',
+            callback_data='pub_cancel'
+        )
+    )
+
+    bot.send_message(
+        uid,
+        '📢 <b>ПОДТВЕРЖДЕНИЕ ПУБЛИКАЦИИ</b>\n\n'
+        'Сообщение подготовлено.\n'
+        'Проверьте его и нажмите «Опубликовать».\n\n'
+        'Для отмены нажмите соответствующую кнопку.',
+        parse_mode='HTML',
+        reply_markup=keyboard
+    )
+
+    try:
+        bot.copy_message(
+            uid,
+            message.chat.id,
+            message.message_id
+        )
+    except Exception as error:
+        print('Publication preview error:', error)
 
 
 # ==================================================
@@ -1149,7 +1735,8 @@ def interaction_eligible(message):
         'заметка', 'заметки',
         'статус', 'команды', 'help', 'помощь',
         'тест', '-тест', 'админы',
-        'идея', 'жалоба', 'вопрос', 'апелляция', 'отмена'
+        'идея', 'жалоба', 'вопрос', 'апелляция', 'отмена',
+        'добавить тему'
     ):
         return True
 
@@ -2081,9 +2668,6 @@ def start_group_request(message, category):
 # ГРУППОВЫЕ ОБРАЩЕНИЯ
 # ==================================================
 
-# Следующее сообщение пользователя принимается в том же чате,
-# в котором он начал обращение.
-
 @bot.message_handler(
     func=lambda m: (
         m.chat.type in ('group', 'supergroup')
@@ -2147,9 +2731,17 @@ def group_request_inbox(message):
     )
 )
 def group_request_commands(message):
-    category = message.text.strip().lower()
+    commands = {
+        'идея': 'idea',
+        'жалоба': 'complaint',
+        'вопрос': 'question',
+        'апелляция': 'appeal'
+    }
 
-    start_group_request(message, category)
+    category = commands.get(message.text.strip().lower())
+
+    if category:
+        start_group_request(message, category)
 
 
 # ==================================================
@@ -2165,6 +2757,7 @@ def start(message):
 
     waiting_player.pop(message.from_user.id, None)
     waiting_admin.pop(message.from_user.id, None)
+    cancel_publication(message.from_user.id)
 
     show_home(message.from_user.id)
 
@@ -2245,8 +2838,13 @@ def private_inbox(message):
         if (message.text or '').strip().lower() == 'отмена':
             waiting_player.pop(uid, None)
             waiting_admin.pop(uid, None)
+            cancel_publication(uid)
             bot.reply_to(message, '✅ Текущее действие отменено.')
             return
+
+    if uid in waiting_publish:
+        publication_receive(message)
+        return
 
     if outage_enabled and outage_until > time.time():
         if not can_control_outage(uid):
@@ -2365,6 +2963,137 @@ def callbacks(call):
         bot.answer_callback_query(call.id)
     except Exception:
         pass
+
+    # ПУБЛИКАЦИЯ
+
+    if data == 'pub_start':
+        if not can_publish(uid):
+            return bot.answer_callback_query(
+                call.id,
+                'Недостаточно прав.',
+                show_alert=True
+            )
+
+        start_publication(uid)
+        return
+
+    if data.startswith('pub_group_'):
+        if not can_publish(uid):
+            return
+
+        chat_id = data[len('pub_group_'):]
+
+        if chat_id not in publication_targets:
+            return bot.answer_callback_query(
+                call.id,
+                'Группа не найдена.',
+                show_alert=True
+            )
+
+        bot.send_message(
+            uid,
+            'Выберите тему:',
+            reply_markup=publication_topics_keyboard(chat_id)
+        )
+        return
+
+    if data.startswith('pub_topic_'):
+        if not can_publish(uid):
+            return
+
+        parts = data.split('_', 3)
+
+        if len(parts) != 4:
+            return
+
+        chat_id = parts[2]
+        thread_id = parts[3]
+
+        topic = (
+            publication_targets.get(chat_id, {})
+            .get('topics', {})
+            .get(thread_id)
+        )
+
+        if not topic:
+            return bot.answer_callback_query(
+                call.id,
+                'Тема не найдена.',
+                show_alert=True
+            )
+
+        waiting_publish[uid] = {
+            'chat_id': int(chat_id),
+            'thread_id': int(thread_id)
+        }
+
+        bot.send_message(
+            uid,
+            '✍️ Отправьте сообщение, которое нужно опубликовать.\n\n'
+            'Можно отправить текст, фото, видео или документ.\n'
+            'Для отмены напишите «отмена».'
+        )
+        return
+
+    if data == 'pub_confirm':
+        if not can_publish(uid):
+            return
+
+        publication = pending_publications.get(uid)
+
+        if not publication:
+            return bot.answer_callback_query(
+                call.id,
+                'Публикация не найдена.',
+                show_alert=True
+            )
+
+        try:
+            bot.copy_message(
+                publication['target_chat'],
+                publication['source_chat'],
+                publication['source_message'],
+                message_thread_id=(
+                    publication['thread_id']
+                    if publication['thread_id']
+                    else None
+                )
+            )
+
+            pending_publications.pop(uid, None)
+
+            add_log(
+                'publication',
+                (
+                    f'Публикация в {publication["target_chat"]}, '
+                    f'тема {publication["thread_id"]}'
+                ),
+                uid
+            )
+
+            bot.send_message(uid, '✅ Сообщение опубликовано.')
+
+        except Exception as error:
+            print('Publication error:', error)
+
+            bot.send_message(
+                uid,
+                '❌ Не удалось опубликовать сообщение.\n'
+                'Проверьте, что бот находится в группе и имеет '
+                'право отправлять сообщения в выбранную тему.'
+            )
+
+        return
+
+    if data == 'pub_cancel':
+        cancel_publication(uid)
+
+        try:
+            bot.send_message(uid, '✅ Публикация отменена.')
+        except Exception:
+            pass
+
+        return
 
     # ОБРАБОТКА ИДЕЙ, ЖАЛОБ И ВОПРОСОВ
 
@@ -2875,6 +3604,7 @@ def cancel(message):
     waiting_admin.pop(uid, None)
     waiting_player.pop(uid, None)
     group_waiting_player.pop(uid, None)
+    cancel_publication(uid)
 
     bot.reply_to(message, '✅ Текущее действие отменено.')
 
@@ -2953,8 +3683,11 @@ def main():
     print('Admin ideas enabled.')
     print('Google Docs commands enabled.')
     print('Alert system enabled.')
+    print('Family insult detection enabled.')
     print('Anti-spam enabled.')
-    print('Image moderation:', bool(OPENAI_API_KEY))
+    print('Vision image check:', bool(OPENAI_API_KEY))
+    print('GIF/WEBM frame extraction:', bool(shutil.which('ffmpeg')))
+    print('Publication system enabled.')
     print('Fake outage system:', outage_enabled)
     print('Games and economy disabled.')
     print('====================================')
