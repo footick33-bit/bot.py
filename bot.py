@@ -36,7 +36,6 @@ OWNER_USERNAME = '@BB_narratives'
 ADMIN_CHAT_ID = -1004362249784
 COMPLAINTS_TOPIC_ID = 936
 
-# Google Документ со всеми командами
 COMMANDS_DOC_URL = (
     'https://docs.google.com/document/d/'
     '1_Juiucm8m_9OKEVMJ4rn7HPgldL112yzwSqD5l_YdYo/edit?usp=drivesdk'
@@ -60,7 +59,6 @@ TZ = ZoneInfo('Europe/Moscow')
 OUTAGE_SECONDS = 600
 OUTAGE_CHANCE = 0.09
 
-# Система тревоги
 ALERT_DUPLICATE_COUNT = 4
 ALERT_MASS_COUNT = 8
 ALERT_MASS_SECONDS = 10
@@ -70,7 +68,6 @@ REPEATED_WORD_COUNT = 4
 REPEATED_CHAR_COUNT = 15
 MAX_ALERT_TEXT = 300
 
-# OpenAI
 OPENAI_MODERATION_URL = 'https://api.openai.com/v1/moderations'
 OPENAI_MODEL = 'omni-moderation-latest'
 IMAGE_MAX_SIZE = 20 * 1024 * 1024
@@ -99,6 +96,10 @@ message_logs = []
 
 waiting_player = {}
 waiting_admin = {}
+
+# Отдельные состояния обращений из групп.
+group_waiting_player = {}
+
 test_chats = set()
 
 maintenance = False
@@ -266,6 +267,21 @@ def staff_ping(text):
         print('Staff notification error:', error)
 
 
+def send_user_result(message, text, parse_mode=None):
+    """Отвечает там, откуда пользователь начал обращение."""
+    try:
+        if message.chat.type in ('group', 'supergroup'):
+            bot.reply_to(message, text, parse_mode=parse_mode)
+        else:
+            bot.send_message(
+                message.from_user.id,
+                text,
+                parse_mode=parse_mode
+            )
+    except Exception as error:
+        print('User notification error:', error)
+
+
 # ==================================================
 # СОХРАНЕНИЕ
 # ==================================================
@@ -294,7 +310,6 @@ def save_data():
             'outage_enabled': outage_enabled
         }
 
-        # Старые игровые данные не удаляем из существующего файла.
         for key, value in legacy.items():
             if key not in data and key in (
                 'economy', 'inventory', 'debts',
@@ -895,11 +910,7 @@ def alert_system(message):
     link_reason = suspicious_link(message)
 
     if link_reason and alert_allowed(message, 'suspicious_link'):
-        send_alert(
-            'ПОДОЗРИТЕЛЬНАЯ ССЫЛКА',
-            message,
-            link_reason
-        )
+        send_alert('ПОДОЗРИТЕЛЬНАЯ ССЫЛКА', message, link_reason)
 
     if message.content_type in ('sticker', 'photo', 'document'):
         start_image_check(message)
@@ -982,7 +993,21 @@ def admin_kb(uid):
     )
 
     keyboard.add(
+        types.InlineKeyboardButton(
+            '💡 Идея для администрации',
+            callback_data='p_admin_idea'
+        )
+    )
+
+    keyboard.add(
         types.InlineKeyboardButton('📚 Команды', callback_data='a_commands')
+    )
+
+    keyboard.add(
+        types.InlineKeyboardButton(
+            '📚 Google Документ',
+            url=COMMANDS_DOC_URL
+        )
     )
 
     return keyboard
@@ -1123,7 +1148,8 @@ def interaction_eligible(message):
         'warn', 'unwarn', 'warns',
         'заметка', 'заметки',
         'статус', 'команды', 'help', 'помощь',
-        'тест', '-тест', 'админы'
+        'тест', '-тест', 'админы',
+        'идея', 'жалоба', 'вопрос', 'апелляция', 'отмена'
     ):
         return True
 
@@ -1826,7 +1852,7 @@ COMMANDS_TEXT = '''📚 <b>КОМАНДЫ БОТА</b>
 ━━━━━━━━━━━━━━━━━━━━
 
 💡 <b>ОБРАЩЕНИЯ</b>
-<code>идея</code> — отправить идею боту
+<code>идея</code> — отправить идею
 <code>жалоба</code> — отправить жалобу
 <code>вопрос</code> — задать вопрос
 <code>апелляция</code> — обжаловать наказание
@@ -1835,13 +1861,19 @@ COMMANDS_TEXT = '''📚 <b>КОМАНДЫ БОТА</b>
 <code>админы</code> — список администрации
 <code>статус</code> — статус сервера
 <code>команды</code> — краткий список команд
-<code>/start</code> — открыть меню
-<code>/help</code> — список команд
-<code>/commands</code> — список команд
-<code>/cancel</code> — отменить действие
+<code>отмена</code> — отменить текущее действие
 
 ━━━━━━━━━━━━━━━━━━━━
 Полный список команд администрации находится в Google Документе.'''
+
+
+def commands_keyboard():
+    keyboard = types.InlineKeyboardMarkup()
+    keyboard.add(types.InlineKeyboardButton(
+        '📚 Посмотреть все команды',
+        url=COMMANDS_DOC_URL
+    ))
+    return keyboard
 
 
 # ==================================================
@@ -1850,6 +1882,7 @@ COMMANDS_TEXT = '''📚 <b>КОМАНДЫ БОТА</b>
 
 REQUEST_NAMES = {
     'idea': '💡 ИДЕЯ',
+    'admin_idea': '💡 ИДЕЯ ДЛЯ АДМИНИСТРАЦИИ',
     'complaint': '📩 ЖАЛОБА',
     'question': '❔ ВОПРОС'
 }
@@ -1883,7 +1916,8 @@ def submit_player_request(message, category):
         'category': category,
         'text': content,
         'date': now(),
-        'status': 'pending'
+        'status': 'pending',
+        'source_chat': message.chat.id
     }
 
     save_data()
@@ -1896,7 +1930,8 @@ def submit_player_request(message, category):
         f'🆔 Номер: <code>{request_id}</code>\n'
         f'👤 Автор: {safe(display(uid))}\n'
         f'🆔 ID: <code>{uid}</code>\n'
-        f'🕒 Дата: {now()}\n\n'
+        f'🕒 Дата: {now()}\n'
+        f'📍 Источник: {"сервер" if message.chat.type in ("group", "supergroup") else "личные сообщения"}\n\n'
         f'📝 Сообщение:\n{safe(content)}'
     )
 
@@ -1909,8 +1944,6 @@ def submit_player_request(message, category):
             message_thread_id=COMPLAINTS_TOPIC_ID
         )
 
-        # Если игрок приложил фото, видео или другой файл,
-        # копируем его в ту же тему администраторов.
         if message.content_type != 'text':
             bot.copy_message(
                 ADMIN_CHAT_ID,
@@ -1919,8 +1952,8 @@ def submit_player_request(message, category):
                 message_thread_id=COMPLAINTS_TOPIC_ID
             )
 
-        bot.send_message(
-            uid,
+        send_user_result(
+            message,
             '✅ <b>Обращение отправлено администрации.</b>\n'
             f'Номер обращения: <code>{request_id}</code>\n'
             'Ожидайте ответа.',
@@ -1936,8 +1969,8 @@ def submit_player_request(message, category):
     except Exception as error:
         print('Request send error:', error)
 
-        bot.send_message(
-            uid,
+        send_user_result(
+            message,
             '⚠️ Не удалось отправить обращение. '
             'Попробуйте позже или сообщите администрации.'
         )
@@ -1947,6 +1980,7 @@ def submit_player_request(message, category):
         return
 
     waiting_player.pop(uid, None)
+    group_waiting_player.pop(uid, None)
 
 
 def submit_appeal(message, punishment):
@@ -1995,21 +2029,127 @@ def submit_appeal(message, punishment):
                 message_thread_id=COMPLAINTS_TOPIC_ID
             )
 
-        bot.send_message(uid, '✅ Апелляция отправлена администрации.')
+        send_user_result(message, '✅ Апелляция отправлена администрации.')
 
     except Exception as error:
         print('Appeal send error:', error)
-        bot.send_message(uid, '⚠️ Не удалось отправить апелляцию.')
+        send_user_result(message, '⚠️ Не удалось отправить апелляцию.')
         appeals.pop(appeal_id, None)
         save_data()
         return
 
     waiting_player.pop(uid, None)
+    group_waiting_player.pop(uid, None)
     save_data()
 
     staff_ping(
         f'Новая апелляция от {safe(display(uid))} (<code>{uid}</code>)'
     )
+
+
+def start_group_request(message, category):
+    uid = message.from_user.id
+    register(message.from_user)
+
+    group_waiting_player[uid] = {
+        'category': category,
+        'chat_id': message.chat.id,
+        'step': 'message',
+        'punishment': None
+    }
+
+    prompts = {
+        'idea': '💡 Напишите свою идею следующим сообщением.',
+        'complaint': '📩 Опишите жалобу следующим сообщением. Укажите участников и приложите доказательства, если они есть.',
+        'question': '❔ Напишите свой вопрос следующим сообщением.'
+    }
+
+    if category == 'appeal':
+        group_waiting_player[uid]['step'] = 'appeal_type'
+        bot.reply_to(
+            message,
+            '⚖️ <b>АПЕЛЛЯЦИЯ</b>\n\n'
+            'Напишите, какое наказание хотите обжаловать.',
+            parse_mode='HTML'
+        )
+        return
+
+    bot.reply_to(message, prompts[category])
+
+
+# ==================================================
+# ГРУППОВЫЕ ОБРАЩЕНИЯ
+# ==================================================
+
+# Следующее сообщение пользователя принимается в том же чате,
+# в котором он начал обращение.
+
+@bot.message_handler(
+    func=lambda m: (
+        m.chat.type in ('group', 'supergroup')
+        and m.from_user is not None
+        and m.from_user.id in group_waiting_player
+        and group_waiting_player[m.from_user.id].get('chat_id') == m.chat.id
+    ),
+    content_types=[
+        'text', 'photo', 'video', 'document',
+        'audio', 'voice', 'sticker', 'animation',
+        'video_note', 'contact', 'location'
+    ]
+)
+def group_request_inbox(message):
+    uid = message.from_user.id
+    state = group_waiting_player.get(uid)
+
+    if not state:
+        return
+
+    content = message.text or message.caption or '[Вложение]'
+
+    if message.content_type == 'text' and content.strip().lower() == 'отмена':
+        group_waiting_player.pop(uid, None)
+        bot.reply_to(message, '✅ Обращение отменено.')
+        return
+
+    category = state.get('category')
+    step = state.get('step')
+
+    if category == 'appeal':
+        if step == 'appeal_type':
+            state['punishment'] = content
+            state['step'] = 'appeal_reason'
+
+            bot.reply_to(
+                message,
+                '✍️ Теперь напишите причину апелляции и объясните, '
+                'почему наказание нужно пересмотреть.'
+            )
+            return
+
+        if step == 'appeal_reason':
+            punishment = state.get('punishment') or 'Не указано'
+            submit_appeal(message, punishment)
+            return
+
+    if category in ('idea', 'complaint', 'question'):
+        submit_player_request(message, category)
+        return
+
+
+@bot.message_handler(
+    func=lambda m: (
+        m.chat.type in ('group', 'supergroup')
+        and m.from_user is not None
+        and m.text
+        and m.text.strip().lower() in (
+            'идея', 'жалоба', 'вопрос', 'апелляция'
+        )
+    )
+)
+def group_request_commands(message):
+    category = message.text.strip().lower()
+
+    start_group_request(message, category)
 
 
 # ==================================================
@@ -2035,7 +2175,8 @@ def help_private(message):
         bot.send_message(
             message.chat.id,
             COMMANDS_TEXT,
-            parse_mode='HTML'
+            parse_mode='HTML',
+            reply_markup=commands_keyboard()
         )
 
 
@@ -2047,7 +2188,12 @@ def help_private(message):
     )
 )
 def help_group(message):
-    bot.reply_to(message, COMMANDS_TEXT, parse_mode='HTML')
+    bot.reply_to(
+        message,
+        COMMANDS_TEXT,
+        parse_mode='HTML',
+        reply_markup=commands_keyboard()
+    )
 
 
 @bot.message_handler(
@@ -2095,6 +2241,13 @@ def private_inbox(message):
     uid = message.from_user.id
     register(message.from_user)
 
+    if message.content_type == 'text':
+        if (message.text or '').strip().lower() == 'отмена':
+            waiting_player.pop(uid, None)
+            waiting_admin.pop(uid, None)
+            bot.reply_to(message, '✅ Текущее действие отменено.')
+            return
+
     if outage_enabled and outage_until > time.time():
         if not can_control_outage(uid):
             return
@@ -2109,7 +2262,7 @@ def private_inbox(message):
     category = waiting_player[uid]
     content = message.text or message.caption or '[Вложение]'
 
-    if category in ('idea', 'complaint', 'question'):
+    if category in ('idea', 'admin_idea', 'complaint', 'question'):
         submit_player_request(message, category)
         return
 
@@ -2123,7 +2276,7 @@ def private_inbox(message):
         )
         return
 
-    if category.startswith('appeal_reason:'):
+    if isinstance(category, str) and category.startswith('appeal_reason:'):
         punishment = category.split(':', 1)[1]
         submit_appeal(message, punishment)
         return
@@ -2213,9 +2366,7 @@ def callbacks(call):
     except Exception:
         pass
 
-    # ----------------------------------------------
     # ОБРАБОТКА ИДЕЙ, ЖАЛОБ И ВОПРОСОВ
-    # ----------------------------------------------
 
     if data.startswith('req_'):
         if not full_access(uid):
@@ -2281,9 +2432,7 @@ def callbacks(call):
         )
         return
 
-    # ----------------------------------------------
     # АПЕЛЛЯЦИИ
-    # ----------------------------------------------
 
     if data.startswith('ap_'):
         if not full_access(uid):
@@ -2334,9 +2483,7 @@ def callbacks(call):
         )
         return
 
-    # ----------------------------------------------
     # ЗАМЕТКИ
-    # ----------------------------------------------
 
     if data.startswith('n_page_'):
         if not can_manage_notes(uid):
@@ -2443,9 +2590,7 @@ def callbacks(call):
         bot.send_message(call.message.chat.id, '🗑 Все заметки удалены.')
         return
 
-    # ----------------------------------------------
-    # МЕНЮ ИГРОКОВ
-    # ----------------------------------------------
+    # МЕНЮ ИГРОКОВ И АДМИНСКАЯ ИДЕЯ
 
     if data.startswith('p_'):
         if data == 'p_staff':
@@ -2453,22 +2598,35 @@ def callbacks(call):
             return
 
         if data == 'p_commands':
-            keyboard = types.InlineKeyboardMarkup()
-            keyboard.add(types.InlineKeyboardButton(
-                '📚 Посмотреть все команды',
-                url=COMMANDS_DOC_URL
-            ))
-
             bot.send_message(
                 uid,
                 COMMANDS_TEXT,
                 parse_mode='HTML',
-                reply_markup=keyboard
+                reply_markup=commands_keyboard()
             )
             return
 
         if data == 'p_rules':
             bot.send_message(uid, DEFAULT_RULES, parse_mode='HTML')
+            return
+
+        if data == 'p_admin_idea':
+            if not full_access(uid):
+                return bot.answer_callback_query(
+                    call.id,
+                    'Эта функция доступна администрации.',
+                    show_alert=True
+                )
+
+            waiting_player[uid] = 'admin_idea'
+
+            bot.send_message(
+                uid,
+                '💡 <b>ИДЕЯ ДЛЯ АДМИНИСТРАЦИИ</b>\n\n'
+                'Опишите предложение одним сообщением. '
+                'Оно будет отправлено в служебную тему.',
+                parse_mode='HTML'
+            )
             return
 
         if data in ('p_idea', 'p_complaint', 'p_question'):
@@ -2497,9 +2655,7 @@ def callbacks(call):
 
         return
 
-    # ----------------------------------------------
     # ПРОВЕРКА ПРАВ АДМИНИСТРАЦИИ
-    # ----------------------------------------------
 
     if not full_access(uid):
         return bot.answer_callback_query(
@@ -2677,7 +2833,6 @@ def callbacks(call):
 
     elif data == 'a_status':
         waiting_admin[uid] = 'status'
-
         bot.send_message(uid, '📊 Отправьте новый статус сервера.')
 
     elif data == 'a_rules':
@@ -2687,17 +2842,11 @@ def callbacks(call):
         bot.send_message(uid, ADMIN_RULES, parse_mode='HTML')
 
     elif data == 'a_commands':
-        keyboard = types.InlineKeyboardMarkup()
-        keyboard.add(types.InlineKeyboardButton(
-            '📚 Посмотреть все команды',
-            url=COMMANDS_DOC_URL
-        ))
-
         bot.send_message(
             uid,
             COMMANDS_TEXT,
             parse_mode='HTML',
-            reply_markup=keyboard
+            reply_markup=commands_keyboard()
         )
 
     elif data == 'a_notes_help':
@@ -2721,8 +2870,11 @@ def callbacks(call):
 
 @bot.message_handler(commands=['cancel'])
 def cancel(message):
-    waiting_admin.pop(message.from_user.id, None)
-    waiting_player.pop(message.from_user.id, None)
+    uid = message.from_user.id
+
+    waiting_admin.pop(uid, None)
+    waiting_player.pop(uid, None)
+    group_waiting_player.pop(uid, None)
 
     bot.reply_to(message, '✅ Текущее действие отменено.')
 
@@ -2747,12 +2899,10 @@ def test_mode_cmd(message):
 
     if message.text.strip().lower() == 'тест':
         test_chats.add(message.chat.id)
-
         bot.reply_to(message, '🧪 Тестовый режим включён.')
 
     else:
         test_chats.discard(message.chat.id)
-
         bot.reply_to(message, '🧪 Тестовый режим выключен.')
 
     save_data()
@@ -2798,8 +2948,10 @@ def main():
     print('BOT STARTED')
     print('Staff system enabled.')
     print('Moderation enabled.')
-    print('Ideas, complaints and questions enabled.')
+    print('Group and private requests enabled.')
     print('Appeals enabled.')
+    print('Admin ideas enabled.')
+    print('Google Docs commands enabled.')
     print('Alert system enabled.')
     print('Anti-spam enabled.')
     print('Image moderation:', bool(OPENAI_API_KEY))
