@@ -314,6 +314,7 @@ def check_spaced_letters(message):
     match=re.search(r'(?:\b[а-яa-z]\b\s*){5,}',content.lower())
     if match:
         if alert_allowed(message,'spaced_letters'):
+            
             send_alert('СПАМ — ОБХОД ЧЕРЕЗ ПРОБЕЛЫ',message,f'Одиночные буквы: {match.group(0)[:80]}',severity='low')def normalize_family_text(text):
     text=(text or '').lower().replace('ё','е')
     for old,new in {'0':'о','3':'з','4':'ч','6':'б','@':'а','$':'с'}.items():text=text.replace(old,new)
