@@ -91,9 +91,7 @@ image_semaphore = BoundedSemaphore(3)
 PROCESSED_LIMIT = 5000
 processed_messages = OrderedDict()
 
-# Оффтоп настройки
 OFFTOPIC_RESET_SECONDS = 24 * 3600
-OFFTOPIC_DELETE_DELAY = 10
 OFFTOPIC_WARN_TIMERS = {}
 OFFTOPIC_WARN_COOLDOWN = 10 * 60
 
@@ -1040,22 +1038,28 @@ def check_offtopic(message):
     thread_id = getattr(message, 'message_thread_id', None)
     if thread_id is None:
         return
+        
     config = OFFTOPIC_TOPICS.get(thread_id)
     if not config:
         return
+        
     if not message.from_user or message.from_user.is_bot:
         return
+        
     uid = message.from_user.id
-    if full_access(uid):
+    
+    # Защита: Модеры в Боте (уровень 1 и выше) не удаляются
+    if level(uid) >= 1:
         return
-    if is_tg_admin(chat_id, uid):
-        return
+        
     text = message.text or message.caption or ''
-    if not text:
+    
+    # Магический эмодзи 🤔
+    if '🤔' in text:
         return
-    if is_on_topic(message, text, config['mode']):
-        return
-    handle_offtopic(message, config)
+        
+    if not is_on_topic(message, text, config['mode']):
+        handle_offtopic(message, config)
 
 def handle_offtopic(message, config):
     uid = message.from_user.id
@@ -1183,9 +1187,7 @@ def restrictions_menu_kb():
     keyboard.add(types.InlineKeyboardButton('📋 Активные муты', callback_data='or_active'))
     keyboard.add(types.InlineKeyboardButton('📨 Обращения в ожидании', callback_data='or_requests'))
     keyboard.add(types.InlineKeyboardButton('⬅️ Назад', callback_data='home'))
-    return keyboard
-
-def publication_register_topic(message):
+    return keyboarddef publication_register_topic(message):
     uid = message.from_user.id
     if not can_publish(uid):
         return bot.reply_to(message, '⛔ Недостаточно прав.')
