@@ -1187,7 +1187,8 @@ def restrictions_menu_kb():
     keyboard.add(types.InlineKeyboardButton('📋 Активные муты', callback_data='or_active'))
     keyboard.add(types.InlineKeyboardButton('📨 Обращения в ожидании', callback_data='or_requests'))
     keyboard.add(types.InlineKeyboardButton('⬅️ Назад', callback_data='home'))
-    return keyboarddef publication_register_topic(message):
+    return keyboard
+    def publication_register_topic(message):
     uid = message.from_user.id
     if not can_publish(uid):
         return bot.reply_to(message, '⛔ Недостаточно прав.')
