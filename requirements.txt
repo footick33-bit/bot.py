@@ -1,3 +1,4 @@
 pyTelegramBotAPI
 Flask
 rlottie-python[full]
+imageio-ffmpeg
