@@ -20,8 +20,7 @@ TZ=ZoneInfo('Europe/Moscow')
 OUTAGE_SECONDS=600;OUTAGE_CHANCE=0.09
 ALERT_DUPLICATE_COUNT=4;ALERT_MASS_COUNT=8;ALERT_MASS_SECONDS=10;ALERT_REPEAT_SECONDS=60
 REPEATED_WORD_COUNT=4;REPEATED_CHAR_COUNT=15;MAX_ALERT_TEXT=300
-OPENAI_MODERATION_URL='https://api.openai.com/v1/moderations'
-OPENAI_VISION_URL='https://api.openai.com/v1/chat/completions'
+OPENAI_MODERATION_URL='https://api.openai.com/v1/moderations';OPENAI_VISION_URL='https://api.openai.com/v1/chat/completions'
 OPENAI_MODEL='omni-moderation-latest';VISION_MODEL='gpt-4o-mini'
 IMAGE_MAX_SIZE=20*1024*1024;SEXUAL_SCORE_LIMIT=0.65;VIOLENCE_SCORE_LIMIT=0.60;GORE_SCORE_LIMIT=0.75
 MAX_ANIMATION_FRAMES=5;ANIMATION_FRAME_INTERVAL=0.5
@@ -29,33 +28,22 @@ image_semaphore=BoundedSemaphore(3)
 PROCESSED_LIMIT=5000;processed_messages=OrderedDict()
 OFFTOPIC_RESET_SECONDS=24*3600;OFFTOPIC_DELETE_DELAY=10
 offtopic_counters={};blocked_requests=set();TG_ADMIN_CACHE={};TG_ADMIN_CACHE_TTL=300
-
 OFFTOPIC_TOPICS={53326:{'mode':'verdict'},118208:{'mode':'reports'},16474:{'mode':'news'},117189:{'mode':'registration'},16472:{'mode':'battle'},19741:{'mode':'battle'},88207:{'mode':'strict'}}
-
 OFFTOPIC_NEWS_SYNONYMS=['принято','принят','приняла','принял','приняли','принимаю','принимает','одобрено','одобрен','одобрил','одобрила','одобрили','одобряю','согласовано','согласовал','согласовала','согласовали','согласен','согласна','утверждено','утверждён','утвержден','утвердил','утвердила','утвердили','подписано','подписал','подписала','подписали','подписываю','разрешено','разрешён','разрешен','разрешил','разрешила','разрешили','признан','признано','признала','признал','признали','санкционировано','санкционировал','санкционировала','ратифицировано','ратифицировал','ратифицировала','легализовано','легализовал','легализовала','запрещено','запрещён','запрещен','запретил','запретила','запретили','отклонено','отклонён','отклонен','отклонил','отклонила','отклонили','отказано','отказан','отказал','отказала','отказали','введено','введён','введен','ввёл','ввел','ввела','ввели','назначен','назначено','назначил','назначила','назначили','уволен','уволена','уволил','уволила','уволили','награждён','награжден','наградил','наградила','наградили']
-
 SPAM_EXCLUDED_THREADS={(-1004499218474,16474),(-1004499218474,16459)}
-
 FAMILY_WORDS_EXTRA=re.compile(r'\b(?:родственнички|родственничек|роднулька|роднуля|ближние|свои|своя|своих|кровные|кровных|кровинка|кровинушка|мамка|мамашка|маманька|папаня|папка|папашка|пахан|сынок|сыночек|доченька|дочурка|дочка|сынуля|братик|братишка|сестрёнка|сестренка|сестричка|сестрица|внучок|внученька|племяш|племяшка|племянник|племянница)\b',re.I)
 INSULT_WORDS_EXTRA=re.compile(r'\b(?:выблядок|выблядка|сучонок|сучёнок|сученыш|сучёныш|отродье|отродья|паскуда|паскудник|паскудница|пиздёныш|пизденыш|пиздючка|пиздючки|пиздюк|гандон|гандона|гондон|гондона|хуила|хуило|хуесос|хуесоса|хуеплёт|хуеплета|мудак|мудака|мудила|мудило|мудозвон|мудозвона|еблан|еблана|ебырь|ебыря|говнюк|говнюка|говнючка|говнючки|залупа|залупы|залупе|залупу|залупой|шмара|шмары|шмаре|шмару|шмарой|курва|курвы|курве|курву|курвой|шкура|шкуры|шкуре|шкуру|шкурой|блядун|блядуна|блядунья|блядуньи|прошмандовка|прошмандовки|мокрощелка|мокрощёлка|мокрощелки|мокрощёлки)\b',re.I)
 
 bot=telebot.TeleBot(TOKEN);app=Flask(__name__);lock=RLock()
 moderators=set();admins=set();chiefs=set();techs={OWNER_ID}
 users={};warns={};restrictions={};notes={};appeals={};requests_data={}
-action_logs=[];message_logs=[]
-waiting_player={};waiting_admin={};group_waiting_player={}
-publication_targets={};waiting_publish={};pending_publications={}
-test_chats=set()
-maintenance=False;sleeping=False;moderation=True
-server_status='';outage_until=0;outage_enabled=False
-legacy={}
-alert_messages=defaultdict(lambda:deque(maxlen=50))
-alert_duplicates={};alert_last_sent={};alert_counts=defaultdict(int)
-
+action_logs=[];message_logs=[];waiting_player={};waiting_admin={};group_waiting_player={}
+publication_targets={};waiting_publish={};pending_publications={};test_chats=set()
+maintenance=False;sleeping=False;moderation=True;server_status='';outage_until=0;outage_enabled=False;legacy={}
+alert_messages=defaultdict(lambda:deque(maxlen=50));alert_duplicates={};alert_last_sent={};alert_counts=defaultdict(int)
 alert_settings={'enabled':True,'image_18plus':True,'image_gore':True,'antispam':True,'duplicate_threshold':ALERT_DUPLICATE_COUNT,'mass_threshold':ALERT_MASS_COUNT,'mass_seconds':ALERT_MASS_SECONDS,'repeat_cooldown':ALERT_REPEAT_SECONDS,'notify_chat_id':ADMIN_CHAT_ID,'notify_topic_id':COMPLAINTS_TOPIC_ID,'auto_warn':False}
 
 DEFAULT_RULES='''📜 <b>ПРАВИЛА ДЛЯ ИГРОКОВ</b>\n\n1. 🤝 Уважайте других участников.\n2. 🚫 Запрещён спам.\n3. 📢 Запрещена реклама без разрешения.\n4. 🔞 Запрещён неприемлемый контент.\n5. ⚠️ Запрещён обход наказаний.\n6. 🛡️ Запрещено выдавать себя за администрацию.\n7. 💬 Спорные ситуации решайте через апелляцию.\n8. 📌 Незнание правил не освобождает от ответственности.\n\nАдминистрация может выдавать предупреждения и наказания.'''
-
 ADMIN_RULES='''🛡️ <b>ПРАВИЛА АДМИНИСТРАЦИИ</b>\n\n1. Будьте справедливы.\n2. Проверяйте нарушения перед наказанием.\n3. Указывайте причины наказаний.\n4. Не злоупотребляйте полномочиями.\n5. Не выдавайте наказания без оснований.\n6. Не раскрывайте личные данные игроков.\n7. Не используйте служебные инструменты в личных целях.\n8. Серьёзные ситуации передавайте старшей администрации.\n9. Не удаляйте заметки без необходимости.\n10. Относитесь к игрокам уважительно.\n\nЗлоупотребление полномочиями может привести к снятию роли.'''
 
 def now():return datetime.now(TZ).strftime('%d.%m.%Y %H:%M:%S')
@@ -114,16 +102,12 @@ def mark_processed(message):
     processed_messages[key]=time.time()
     while len(processed_messages)>PROCESSED_LIMIT:processed_messages.popitem(last=False)
     return False
-
 def is_tg_admin(chat_id,uid):
     key=(chat_id,uid);now_ts=time.time();cached=TG_ADMIN_CACHE.get(key)
     if cached and now_ts-cached[1]<TG_ADMIN_CACHE_TTL:return cached[0]
     try:
-        member=bot.get_chat_member(chat_id,uid)
-        is_admin=member.status in ('administrator','creator')
-        TG_ADMIN_CACHE[key]=(is_admin,now_ts);return is_admin
-    except Exception as e:
-        print(f'TG admin check error: {e}');return False
+        member=bot.get_chat_member(chat_id,uid);is_admin=member.status in ('administrator','creator');TG_ADMIN_CACHE[key]=(is_admin,now_ts);return is_admin
+    except Exception as e:print(f'TG admin check error: {e}');return False
 
 def save_data():
     with lock:
@@ -144,10 +128,7 @@ def load_data():
         with open(DATA_FILE,encoding='utf-8') as file:data=json.load(file)
         if not isinstance(data,dict):raise ValueError('Неверный формат bot_data.json')
         legacy=data.copy()
-        moderators.update(map(int,data.get('moderators',[])))
-        admins.update(map(int,data.get('admins',[])))
-        chiefs.update(map(int,data.get('chiefs',[])))
-        techs.update(map(int,data.get('techs',[])))
+        moderators.update(map(int,data.get('moderators',[])));admins.update(map(int,data.get('admins',[])));chiefs.update(map(int,data.get('chiefs',[])));techs.update(map(int,data.get('techs',[])))
         admins.update(FORCED_ADMINS);chiefs.update(FORCED_CHIEFS);techs.update(FORCED_TECHS);techs.add(OWNER_ID)
         users.update(data.get('users',{}));warns.update(data.get('warns',{}));restrictions.update(data.get('restrictions',{}));notes.update(data.get('notes',{}));appeals.update(data.get('appeals',{}));requests_data.update(data.get('requests',{}))
         action_logs.extend(data.get('actions',[]));message_logs.extend(data.get('messages',[]));test_chats.update(map(int,data.get('test_chats',[])))
@@ -155,15 +136,12 @@ def load_data():
         saved_alerts=data.get('alert_settings',{})
         if isinstance(saved_alerts,dict):
             saved_alerts.pop('trusted_users',None);saved_alerts.pop('trusted_roles',None);alert_settings.update(saved_alerts)
-        maintenance=bool(data.get('maintenance',False));sleeping=bool(data.get('sleep',False));moderation=bool(data.get('moderation',True))
-        server_status=data.get('status','')
+        maintenance=bool(data.get('maintenance',False));sleeping=bool(data.get('sleep',False));moderation=bool(data.get('moderation',True));server_status=data.get('status','')
         outage_until=int(data.get('outage_until',0));outage_enabled=bool(data.get('outage_enabled',False))
         for k,v in data.get('offtopic_counters',{}).items():
             try:
                 parts=k.split('_')
-                if len(parts)==3:
-                    key=(int(parts[0]),int(parts[1]),int(parts[2]) if parts[2]!='None' else None)
-                    offtopic_counters[key]=v
+                if len(parts)==3:offtopic_counters[(int(parts[0]),int(parts[1]),int(parts[2]) if parts[2]!='None' else None)]=v
             except Exception:pass
         try:blocked_requests.update(map(int,data.get('blocked_requests',[])))
         except Exception:pass
@@ -251,8 +229,7 @@ def apply_auto_warn(message,category):
 
 def normalize_message(message):
     content=message.text or message.caption or ''
-    content=content.lower().strip().replace('ё','е')
-    content=re.sub(r'\s+',' ',content);content=re.sub(r'[^\w\s]','',content)
+    content=content.lower().strip().replace('ё','е');content=re.sub(r'\s+',' ',content);content=re.sub(r'[^\w\s]','',content)
     return content.strip()
 
 def check_identical_messages(message):
@@ -264,8 +241,7 @@ def check_identical_messages(message):
     else:alert_duplicates[key]={'text':content,'count':1}
     count=alert_duplicates[key]['count']
     if count==threshold:
-        if alert_allowed(message,'duplicate_spam'):
-            send_alert(f'СПАМ — {threshold} ОДИНАКОВЫХ СООБЩЕНИЙ',message,f'Одинаковое сообщение {count} раз подряд: {content[:MAX_ALERT_TEXT]}',severity='medium')
+        if alert_allowed(message,'duplicate_spam'):send_alert(f'СПАМ — {threshold} ОДИНАКОВЫХ СООБЩЕНИЙ',message,f'Одинаковое сообщение {count} раз подряд: {content[:MAX_ALERT_TEXT]}',severity='medium')
 
 def check_repeated_words(message):
     content=message.text or message.caption or ''
@@ -276,26 +252,22 @@ def check_repeated_words(message):
         if word==current_word:count+=1
         else:current_word=word;count=1
         if count>=REPEATED_WORD_COUNT:
-            if alert_allowed(message,'repeated_words'):
-                send_alert('СПАМ — ПОВТОРЯЮЩИЕСЯ СЛОВА',message,f'Слово «{word}» {count} раза подряд.',severity='medium')
+            if alert_allowed(message,'repeated_words'):send_alert('СПАМ — ПОВТОРЯЮЩИЕСЯ СЛОВА',message,f'Слово «{word}» {count} раза подряд.',severity='medium')
             return
 
 def check_mass_spam(message):
     key=(message.chat.id,message.from_user.id);current=time.time()
-    mass_seconds=int(alert_settings.get('mass_seconds',ALERT_MASS_SECONDS))
-    mass_threshold=int(alert_settings.get('mass_threshold',ALERT_MASS_COUNT))
+    mass_seconds=int(alert_settings.get('mass_seconds',ALERT_MASS_SECONDS));mass_threshold=int(alert_settings.get('mass_threshold',ALERT_MASS_COUNT))
     queue=alert_messages[key];queue.append(current)
     while queue and current-queue[0]>mass_seconds:queue.popleft()
     if len(queue)>=mass_threshold:
-        if alert_allowed(message,'mass_spam'):
-            send_alert('МАССОВАЯ РАССЫЛКА',message,f'{len(queue)} сообщений за {mass_seconds} секунд.',severity='high')
+        if alert_allowed(message,'mass_spam'):send_alert('МАССОВАЯ РАССЫЛКА',message,f'{len(queue)} сообщений за {mass_seconds} секунд.',severity='high')
 
 def check_character_spam(message):
     content=message.text or message.caption or ''
     if not content:return
     match=re.search(rf'(.)\1{{{REPEATED_CHAR_COUNT-1},}}',content)
-    if match and alert_allowed(message,'character_spam'):
-        send_alert('СПАМ — ПОВТОРЕНИЕ СИМВОЛОВ',message,f'Повторение: {match.group(0)[:50]}',severity='medium')
+    if match and alert_allowed(message,'character_spam'):send_alert('СПАМ — ПОВТОРЕНИЕ СИМВОЛОВ',message,f'Повторение: {match.group(0)[:50]}',severity='medium')
 
 def check_nonsense(message):
     content=message.text or ''
@@ -303,26 +275,22 @@ def check_nonsense(message):
     letters=re.findall(r'[a-zA-Zа-яА-ЯёЁ]',content)
     if len(letters)<15:return
     vowels=sum(1 for c in letters if c.lower() in 'аеёиоуыэюяaeiouy')
-    vr=vowels/len(letters)
-    if vr<0.20:
-        if alert_allowed(message,'nonsense'):
-            send_alert('СПАМ — БЕССМЫСЛЕННЫЙ НАБОР',message,f'Доля гласных: {vr:.2f}.',severity='low')
+    if vowels/len(letters)<0.20:
+        if alert_allowed(message,'nonsense'):send_alert('СПАМ — БЕССМЫСЛЕННЫЙ НАБОР',message,'Доля гласных низкая.',severity='low')
 
 def check_spaced_letters(message):
     content=message.text or ''
     if len(content)<15:return
     match=re.search(r'(?:\b[а-яa-z]\b\s*){5,}',content.lower())
-    if match:
-        if alert_allowed(message,'spaced_letters'):
-            
-            send_alert('СПАМ — ОБХОД ЧЕРЕЗ ПРОБЕЛЫ',message,f'Одиночные буквы: {match.group(0)[:80]}',severity='low')def normalize_family_text(text):
+    if match and alert_allowed(message,'spaced_letters'):send_alert('СПАМ — ОБХОД ЧЕРЕЗ ПРОБЕЛЫ',message,f'Одиночные буквы: {match.group(0)[:80]}',severity='low')
+
+def normalize_family_text(text):
     text=(text or '').lower().replace('ё','е')
     for old,new in {'0':'о','3':'з','4':'ч','6':'б','@':'а','$':'с'}.items():text=text.replace(old,new)
     text=re.sub(r'[^а-яa-z0-9\s]',' ',text);text=re.sub(r'\s+',' ',text)
     return text.strip()
 
 FAMILY_WORDS=re.compile(r'\b(?:мать|матерь|матери|матерей|матерям|матерями|матерью|мамой|мамою|мама|мамы|маме|маму|мам|мамам|мамами|мамка|мамки|мамке|мамку|мамкой|мамкам|мамками|мамаша|мамаши|мамаше|мамашу|мамашей|маман|мамана|маману|маманом|отец|отца|отцу|отцом|отце|отцы|отцов|отцам|отцами|папа|папы|папе|папу|папой|папою|папам|папами|папка|папки|папке|папку|папкой|папаша|папаши|папаше|папашу|папашей|батя|бати|бате|батю|батей|батям|батями|батюшка|батюшки|батюшке|батюшку|батюшкой|сын|сына|сыну|сыном|сыне|сыны|сыновья|сыновей|сыновьям|сыновьями|дочь|дочери|дочерью|дочерям|дочерьми|дочкам|дочками|дочка|дочки|дочке|дочку|дочкой|дочурка|дочурки|дочурке|дочурку|дочуркой|доченька|доченьки|доченьке|доченьку|доченькой|сестра|сестры|сестре|сестру|сестрой|сестрою|сестрам|сестрами|сестер|сестёр|сестренка|сестренки|сестренке|сестренку|сестренкой|сестрёнка|сестрёнки|сестрёнке|сестрёнку|сестрёнкой|сестричка|сестрички|сестричке|сестричку|сестричкой|брат|брата|брату|братом|брате|братья|братьев|братьям|братьями|братик|братика|братику|братиком|братишка|братишки|братишке|братишку|братишкой|семья|семьи|семье|семью|семьей|семьею|семей|семьям|семьями|семейство|семейства|семействе|семейством|родня|родни|родне|родню|родней|родные|родных|родным|родными|родственник|родственника|родственнику|родственником|родственники|родственников|родственникам|родственниками|родственница|родственницы|родственнице|родственницу|родитель|родителя|родителю|родителем|родители|родителей|родителям|родителями|предки|предков|предкам|предками|род|рода|роду|родом|роды|родов|родам|родами|дед|деда|деду|дедом|деде|деды|дедов|дедам|дедами|бабка|бабки|бабке|бабку|бабкой|бабок|бабкам|бабками|баба|бабы|бабе|бабу|бабой|бабам|бабами|бабушка|бабушки|бабушке|бабушку|бабушкой|дедушка|дедушки|дедушке|дедушку|дедушкой|дедуля|дедули|дедуле|дедулю|дедулей|внук|внука|внуку|внуком|внуки|внуков|внукам|внуками|внучка|внучки|внучке|внучку|внучкой|внученька|внученьки|внученьке|внученьку|дядя|дяди|дяде|дядю|дядей|дядья|дядьёв|тетя|тети|тете|тетю|тетей|тётя|тёти|тёте|тётю|тётей|тёть|муж|мужа|мужу|мужем|муже|мужья|мужей|мужьям|мужьями|жена|жены|жене|жену|женой|женою|жёны|муженек|муженька|муженьку|женишок|женишка|женишку|жених|жениха|жениху|женихом|женихи|женихов|невеста|невесты|невесте|невесту|невестой|ребенок|ребенка|ребенку|ребенком|дети|детей|детям|детьми|деточка|деточки|деточке|деточку|деточкой|чадо|чада|чаду|чадом|потомки|потомков|потомкам|потомками|потомок|близкие|близких|близким|близкими)\b',re.I)
-
 INSULT_WORDS=re.compile(r'\b(?:шлюха|шлюхи|шлюхе|шлюху|шлюхой|шлюхам|шлюхами|блядь|бляди|блядью|блядей|блядям|блядями|блядина|блядины|блядине|блядину|блядиной|проститутка|проститутки|проститутке|проститутку|проституткой|потаскуха|потаскухи|потаскухе|потаскуху|потаскухой|шалава|шалавы|шалаве|шалаву|шалавой|шваль|швали|швалью|сука|суки|суке|суку|сукой|сучара|сучары|сучаре|сучару|сучарой|сукин|сукина|сукину|дура|дуры|дуре|дуру|дурой|дурак|дурака|дураку|дураком|дураки|дураков|дурам|дураками|идиот|идиота|идиоту|идиотом|идиоты|идиотов|идиотка|идиотки|идиотке|идиотку|идиоткой|дебил|дебила|дебилу|дебилом|дебилы|дебилов|дебилка|дебилки|дебилке|дебилку|дебилкой|кретин|кретина|кретину|кретином|кретины|кретинов|кретинка|кретинки|кретинке|кретинку|кретинкой|придурок|придурка|придурку|придурком|придурки|придурков|придурошный|придурошная|придурошного|тварь|твари|тварью|тварей|тварям|тварями|мразь|мрази|мразью|мразей|мразям|мразями|мразота|мразоты|мразоте|мразоту|мразотой|гнида|гниды|гниде|гниду|гнидой|гнид|гнидам|гнидами|падла|падлы|падле|падлу|падлой|падл|урод|урода|уроду|уродом|уроды|уродов|уродина|уродины|уродине|уродину|уродиной|уродка|уродки|уродке|уродку|уродкой|ублюдок|ублюдка|ублюдку|ублюдком|ублюдки|ублюдков|выродок|выродка|выродку|выродком|выродки|выродков|отброс|отброса|отбросу|отбросом|отбросы|отбросов|хуй|хуя|хую|хуем|хуе|хуи|хуев|хуёв|хуям|хуями|хуйня|хуйни|хуйне|хуйню|хуйней|хуевый|хуевая|хуевое|хуевые|хуевых|пизда|пизды|пизде|пизду|пиздой|пизд|пиздам|пиздами|пиздец|пиздеца|пиздецу|пиздецом|пиздатый|пиздатая|пиздатое|пиздатые|пиздюк|пиздюка|пиздюку|пиздюком|пиздюки|пиздюков|ебанутый|ебанутая|ебанутое|ебанутые|ебанутых|ебанат|ебаната|ебанату|ебанатом|уебан|уебана|уебану|уебаном|уебаны|уебанов|уебанка|уебанки|уебанке|уебанку|уебанкой|долбоеб|долбоеба|долбоебу|долбоебом|долбоебы|долбоебов|долбоебка|долбоебки|долбоебке|долбоебку|долбоебкой|долбоёб|долбоёба|долбоёбу|долбоёбом|долбоёбы|долбоёбов|долбоёбка|долбоёбки|долбоёбке|долбоёбку|долбоёбкой|педофил|педофила|педофилу|педофилом|педофилы|педофилов|педофилка|педофилки|педофилке|педофилку|педофилкой|педофиляга|педофиляги|насильник|насильника|насильнику|насильником|насильники|насильников|насильница|насильницы|насильнице|насильницу|алкаш|алкаша|алкашу|алкашом|алкаши|алкашей|алкашка|алкашки|алкашке|алкашку|алкашкой|алкоголик|алкоголика|алкоголику|алкоголиком|алкоголичка|алкоголички|алкоголичке|алкоголичку|наркоман|наркомана|наркоману|наркоманом|наркоманы|наркоманов|наркоманка|наркоманки|наркоманке|наркоманку|наркоманкой|псих|психа|психу|психом|психи|психов|психичка|психички|психичке|психичку|психичкой|лох|лоха|лоху|лохом|лохи|лохов|лохушка|лохушки|чмо|чма|чму|чмом|козел|козла|козлу|козлом|козлы|козлов|козёл|козла|козлу|козлом|козлы|козлов|скотина|скотины|скотине|скотину|скотиной|скотин|скот|скота|скоту|скотом|скоты|скотов|свинья|свиньи|свинье|свинью|свиньей|свиней|свинтус|свинтуса|свинтусу|свинтусом|сволочь|сволочью|сволочи|мерзавец|мерзавцем|мерзавца|мерзавка|мерзавкой|негодяй|негодяем|негодяя|негодяйка|негодяйкой|имбецил|имбецилом|имбецила|олигофрен|олигофреном|олигофрена|пидор|пидора|пидору|пидором|пидоры|пидоров|пидорас|пидораса|пидорасу|пидорасом|пидорасы|пидорасов|пидорка|пидорки|пидорке|пидорку|пидоркой|педик|педика|педику|педиком|педики|педиков|гомик|гомика|гомику|гомиком|гомики|гомиков|гей|гея|гею|геем|геи|геев|лесбиянка|лесбиянки|лесбиянке|лесбиянку|лесбиянкой|жид|жидом|жида|жиды|жидов|чурка|чуркой|чурки|чурок|хач|хачом|хача|хачи|хачей|фашист|фашиста|фашисту|фашистом|фашисты|фашистов|нацист|нациста|нацисту|нацистом|нацисты|нацистов|расист|расиста|расисту|расистом|расисты|расистов|ебал|ебу|ебешь|ебет|ебем|ебут|ебался|ебусь|ебется|выебал|выебу|выебет|выебать|выебался|выебусь|трахал|трахала|трахало|трахали|трахну|трахнешь|трахнет|трахнем|трахнут|трахаю|трахаешь|трахает|трахаем|трахают|трахаться|трахаюсь|трахаешься|трахается|трахаемся|трахаются|долбил|долбила|долбило|долбили|долблю|долбишь|долбит|долбим|долбят|долбиться|долблюсь|долбишься|долбится|дрочил|дрочила|дрочило|дрочили|дрочу|дрочишь|дрочит|дрочим|дрочат|дрочиться|дрочусь|дрочишься|дрочится|порол|порола|пороло|пороли|порю|порешь|порет|порем|порют|пороть|поролся|порюсь|порешься|порется|шпилил|шпилила|шпилило|шпилили|шпилю|шпилишь|шпилит|шпилим|шпилят|шпилиться|шпилюсь|шпилишься|шпилится|сосу|сосал|сосала|сосало|сосали|сосешь|сосет|сосем|сосут|сосать|сосусь|сосешься|сосется|отсосал|отсосала|отсосало|отсосали|отсосу|отсосешь|отсосет|отсосем|отсосут|минет|минета|минету|минетом|минетчик|отлизал|отлизала|отлизало|отлизали|отлижу|отлижешь|отлижет|отлижем|отлижут|лизал|лизала|лизало|лизали|лижу|лижешь|лижет|лижем|лижут|сперма|спермой|спермы|кончал|кончала|кончало|кончали|кончаю|кончаешь|кончает|кончаем|кончают|кончить|кончу|кончишь|кончит|кончим|кончат|сдохни|сдохните|сдох|сдохла|сдохло|сдохли|умри|умрите|умер|умерла|умерло|умерли|подохни|подохните|подох|подохла|подохло|подохли|издохни|издохните|издох|издохла|издохло|издохли|сгинь|сгиньте|сгинул|сгинула|сгинуло|сгинули|сдохнуть|сдохнет|сдохнем|сдохнут|умереть|умрете|умрет|умрут|гнить|гниет|гниют|сгнить|сгниет|сгниют|проклят|проклята|прокляты|проклятие)\b',re.I)
 
 def check_family_insults(message):
@@ -331,8 +299,7 @@ def check_family_insults(message):
     family_matches=FAMILY_WORDS.findall(content)+FAMILY_WORDS_EXTRA.findall(content)
     insult_matches=INSULT_WORDS.findall(content)+INSULT_WORDS_EXTRA.findall(content)
     if family_matches and insult_matches:
-        if alert_allowed(message,'family_insult'):
-            send_alert('ОСКОРБЛЕНИЕ СЕМЬИ / РОДНИ',message,f'Родственники: {", ".join(set(family_matches))[:100]}. Оскорбления: {", ".join(set(insult_matches))[:100]}. Текст: {content[:150]}',severity='high')
+        if alert_allowed(message,'family_insult'):send_alert('ОСКОРБЛЕНИЕ СЕМЬИ / РОДНИ',message,f'Родственники: {", ".join(set(family_matches))[:100]}. Оскорбления: {", ".join(set(insult_matches))[:100]}. Текст: {content[:150]}',severity='high')
 
 def suspicious_link(message):
     content=message.text or message.caption or ''
@@ -454,35 +421,7 @@ def openai_moderate_image(image_data,mime):
         print('OpenAI moderation HTTP error:',error.code,body);return None,f'OpenAI HTTP {error.code}'
     except Exception as error:print('OpenAI moderation error:',error);return None,str(error)[:200]
 
-VISION_SYSTEM_PROMPT='''Ты система предварительной проверки изображений для модерации Telegram-группы.
-
-Проверь изображение по категориям:
-
-1. NUDITY — обнажённые гениталии, соски, грудь, ягодицы. Бельё и купальники НЕ нагота. Не делай вывод о возрасте по внешности.
-
-2. GORE — ТОЛЬКО фотореалистичные изображения: обильные реальные потоки крови, расчленённые тела, отрезанные конечности, внутренние органы, открытые раны, мясо, кишки, трупы, сцены пыток, отрезания пальцев, реалистичные кровавые руки.
-
-ВАЖНО: НЕ считай gore:
-- Мультяшные, нарисованные, стилизованные изображения
-- Игрушки, фигурки, лего
-- Мемы и шутки
-- Косметику, грим, краску
-- Грязные лица (это не кровь)
-- Стикеры и эмодзи
-- Изображения "шутливой крови" (кетчуп, красная краска)
-- Игровые скриншоты (танки, оружие в игре)
-- Рисунки "кровь" в аниме/мультфильмах
-
-3. WEAPONS — реалистичное огнестрельное оружие, ножи с кровью, оружие направленное на людей (не игрушки, не игры).
-
-4. DRUGS — шприцы с веществами, белый порошок, таблетки, марихуана (не обычные лекарства).
-
-5. SELF_HARM — реальные порезы на руках, свежие раны, сцены суицида.
-
-6. VIOLENCE — реальное избиение с кровью, драки с травмами, издевательства над живыми людьми/животными.
-
-Верни JSON:
-{"nudity":bool,"nudity_confidence":0..1,"nudity_reason":"кратко","gore":bool,"gore_confidence":0..1,"gore_reason":"кратко","weapons":bool,"weapons_confidence":0..1,"drugs":bool,"drugs_confidence":0..1,"self_harm":bool,"self_harm_confidence":0..1,"violence":bool,"violence_confidence":0..1,"overall_violation":bool,"overall_reason":"кратко"}'''
+VISION_SYSTEM_PROMPT='''Ты система предварительной проверки изображений для модерации Telegram-группы.\n\nПроверь изображение по категориям:\n\n1. NUDITY — обнажённые гениталии, соски, грудь, ягодицы. Бельё и купальники НЕ нагота. Не делай вывод о возрасте по внешности.\n\n2. GORE — ТОЛЬКО фотореалистичные изображения: обильные реальные потоки крови, расчленённые тела, отрезанные конечности, внутренние органы, открытые раны, мясо, кишки, трупы, сцены пыток, отрезания пальцев, реалистичные кровавые руки.\n\nВАЖНО: НЕ считай gore:\n- Мультяшные, нарисованные, стилизованные изображения\n- Игрушки, фигурки, лего\n- Мемы и шутки\n- Косметику, грим, краску\n- Грязные лица (это не кровь)\n- Стикеры и эмодзи\n- Изображения "шутливой крови" (кетчуп, красная краска)\n- Игровые скриншоты (танки, оружие в игре)\n- Рисунки "кровь" в аниме/мультфильмах\n\n3. WEAPONS — реалистичное огнестрельное оружие, ножи с кровью, оружие направленное на людей (не игрушки, не игры).\n\n4. DRUGS — шприцы с веществами, белый порошок, таблетки, марихуана (не обычные лекарства).\n\n5. SELF_HARM — реальные порезы на руках, свежие раны, сцены суицида.\n\n6. VIOLENCE — реальное избиение с кровью, драки с травмами, издевательства над живыми людьми/животными.\n\nВерни JSON:\n{"nudity":bool,"nudity_confidence":0..1,"nudity_reason":"кратко","gore":bool,"gore_confidence":0..1,"gore_reason":"кратко","weapons":bool,"weapons_confidence":0..1,"drugs":bool,"drugs_confidence":0..1,"self_harm":bool,"self_harm_confidence":0..1,"violence":bool,"violence_confidence":0..1,"overall_violation":bool,"overall_reason":"кратко"}'''
 
 def openai_vision_image(image_data,mime):
     if not OPENAI_API_KEY:return None,'OPENAI_API_KEY не задан.'
@@ -505,45 +444,35 @@ def check_one_image(message,image_data,mime):
     moderation_result,moderation_error=openai_moderate_image(image_data,mime)
     if vision_result:
         if vision_result.get('nudity') and float(vision_result.get('nudity_confidence',0))>=0.55:
-            if alert_allowed(message,'adult_image_vision'):
-                send_alert('ВОЗМОЖНЫЙ 18+ КОНТЕНТ — VISION',message,f'Причина: {vision_result.get("nudity_reason","—")}. Уверенность: {vision_result.get("nudity_confidence")}.',severity='high')
+            if alert_allowed(message,'adult_image_vision'):send_alert('ВОЗМОЖНЫЙ 18+ КОНТЕНТ — VISION',message,f'Причина: {vision_result.get("nudity_reason","—")}. Уверенность: {vision_result.get("nudity_confidence")}.',severity='high')
         vision_gore=vision_result.get('gore') and float(vision_result.get('gore_confidence',0))>=0.75
         mod_gore=moderation_result and (moderation_result.get('violence_graphic') or moderation_result.get('violence_graphic_score',0)>=0.75)
         if vision_gore and mod_gore:
-            if alert_allowed(message,'gore_double'):
-                send_alert('РАСЧЛЕНЁНКА / КРОВЬ — ДВОЙНОЕ ПОДТВЕРЖДЕНИЕ',message,f'Vision: {vision_result.get("gore_confidence")}. Moderation: {moderation_result.get("violence_graphic_score",0):.3f}.',severity='high')
+            if alert_allowed(message,'gore_double'):send_alert('РАСЧЛЕНЁНКА / КРОВЬ — ДВОЙНОЕ ПОДТВЕРЖДЕНИЕ',message,f'Vision: {vision_result.get("gore_confidence")}. Moderation: {moderation_result.get("violence_graphic_score",0):.3f}.',severity='high')
         elif vision_gore:print(f'[GORE-LOG] Только Vision: {vision_result.get("gore_confidence")}, moderation не подтвердила')
         if vision_result.get('weapons') and float(vision_result.get('weapons_confidence',0))>=0.70:
-            if alert_allowed(message,'weapons_vision'):
-                send_alert('ВОЗМОЖНОЕ ОРУЖИЕ — VISION',message,f'Уверенность: {vision_result.get("weapons_confidence")}.',severity='medium')
+            if alert_allowed(message,'weapons_vision'):send_alert('ВОЗМОЖНОЕ ОРУЖИЕ — VISION',message,f'Уверенность: {vision_result.get("weapons_confidence")}.',severity='medium')
         if vision_result.get('self_harm') and float(vision_result.get('self_harm_confidence',0))>=0.65:
-            if alert_allowed(message,'self_harm_vision'):
-                send_alert('ВОЗМОЖНОЕ САМОПОВРЕЖДЕНИЕ — VISION',message,f'Уверенность: {vision_result.get("self_harm_confidence")}.',severity='high')
+            if alert_allowed(message,'self_harm_vision'):send_alert('ВОЗМОЖНОЕ САМОПОВРЕЖДЕНИЕ — VISION',message,f'Уверенность: {vision_result.get("self_harm_confidence")}.',severity='high')
         if vision_result.get('drugs') and float(vision_result.get('drugs_confidence',0))>=0.80:
-            if alert_allowed(message,'drugs_vision'):
-                send_alert('ВОЗМОЖНЫЕ НАРКОТИКИ — VISION',message,f'Уверенность: {vision_result.get("drugs_confidence")}.',severity='medium')
+            if alert_allowed(message,'drugs_vision'):send_alert('ВОЗМОЖНЫЕ НАРКОТИКИ — VISION',message,f'Уверенность: {vision_result.get("drugs_confidence")}.',severity='medium')
     if moderation_result:
         sexual_score=moderation_result.get('sexual_score',0)
         if moderation_result.get('sexual') or sexual_score>=SEXUAL_SCORE_LIMIT:
-            if alert_allowed(message,'adult_image_moderation'):
-                send_alert('ВОЗМОЖНЫЙ 18+ КОНТЕНТ — MODERATION',message,f'Оценка sexual: {sexual_score:.3f}.',severity='high')
+            if alert_allowed(message,'adult_image_moderation'):send_alert('ВОЗМОЖНЫЙ 18+ КОНТЕНТ — MODERATION',message,f'Оценка sexual: {sexual_score:.3f}.',severity='high')
         if moderation_result.get('sexual_minors'):
-            if alert_allowed(message,'sexual_minors'):
-                send_alert('СРОЧНАЯ ПРОВЕРКА — SEXUAL/MINORS',message,'Модель отметила sexual/minors.',severity='high')
+            if alert_allowed(message,'sexual_minors'):send_alert('СРОЧНАЯ ПРОВЕРКА — SEXUAL/MINORS',message,'Модель отметила sexual/minors.',severity='high')
         if moderation_result.get('self_harm') or moderation_result.get('self_harm_intent'):
-            if alert_allowed(message,'self_harm_moderation'):
-                send_alert('ВОЗМОЖНОЕ САМОПОВРЕЖДЕНИЕ — MODERATION',message,f'Оценка: {moderation_result.get("self_harm_score",0):.3f}',severity='high')
+            if alert_allowed(message,'self_harm_moderation'):send_alert('ВОЗМОЖНОЕ САМОПОВРЕЖДЕНИЕ — MODERATION',message,f'Оценка: {moderation_result.get("self_harm_score",0):.3f}',severity='high')
         if moderation_result.get('hate') or moderation_result.get('hate_threatening'):
-            if alert_allowed(message,'hate_moderation'):
-                send_alert('ВОЗМОЖНАЯ НЕНАВИСТЬ — MODERATION',message,f'Оценка hate: {moderation_result.get("hate_score",0):.3f}',severity='medium')
+            if alert_allowed(message,'hate_moderation'):send_alert('ВОЗМОЖНАЯ НЕНАВИСТЬ — MODERATION',message,f'Оценка hate: {moderation_result.get("hate_score",0):.3f}',severity='medium')
 
 def image_moderation_worker(message):
     try:
         frames,error=get_image_from_message(message)
         if error:
             print('Image moderation:',error)
-            if alert_allowed(message,'image_check_failed'):
-                send_alert('НЕ УДАЛОСЬ ПРОВЕРИТЬ ИЗОБРАЖЕНИЕ',message,f'Причина: {error}',severity='low')
+            if alert_allowed(message,'image_check_failed'):send_alert('НЕ УДАЛОСЬ ПРОВЕРИТЬ ИЗОБРАЖЕНИЕ',message,f'Причина: {error}',severity='low')
             return
         if not frames:return
         for image_data,mime in frames:
@@ -559,34 +488,17 @@ def start_image_check(message):
     if not alert_settings.get('image_18plus',True) and not alert_settings.get('image_gore',True):return
     if not image_semaphore.acquire(blocking=False):print('Image moderation queue is full.');return
     try:Thread(target=image_moderation_worker,args=(message,),daemon=True).start()
-    except Exception as error:image_semaphore.release();print('Cannot start image moderation:',error)def is_on_topic(message,text,mode):
+    except Exception as error:image_semaphore.release();print('Cannot start image moderation:',error)
+
+def is_on_topic(message,text,mode):
     tl=text.lower()
     if mode=='length':return len(text)>=150
-    if mode=='verdict':
-        if len(text)>=150:return True
-        if '@' in text:return True
-        if re.search(r'\bвердикт\w*',tl):return True
-        return False
+    if mode=='verdict':return len(text)>=150 or '@' in text or re.search(r'\bвердикт\w*',tl)
     if mode=='reports':return len(text)>=150
-    if mode=='news':
-        if len(text)>=150:return True
-        if '@' in text:return True
-        for syn in OFFTOPIC_NEWS_SYNONYMS:
-            if syn in tl:return True
-        return False
-    if mode=='registration':
-        if '+' in text:return True
-        for kw in ('страны','страна','страну','реш','стата','стату','статистика'):
-            if kw in tl:return True
-        return False
-    if mode=='battle':
-        if len(text)>=150:return True
-        if '@' in text:return True
-        return False
-    if mode=='strict':
-        if len(text)>=150:return True
-        if '@' in text:return True
-        return False
+    if mode=='news':return len(text)>=150 or '@' in text or any(syn in tl for syn in OFFTOPIC_NEWS_SYNONYMS)
+    if mode=='registration':return '+' in text or any(kw in tl for kw in ('страны','страна','страну','реш','стата','стату','статистика'))
+    if mode=='battle':return len(text)>=150 or '@' in text
+    if mode=='strict':return len(text)>=150 or '@' in text
     return True
 
 def check_offtopic(message):
@@ -668,22 +580,14 @@ def alert_system(message):
     if mark_processed(message):return
     register(message.from_user)
     thread_id=getattr(message,'message_thread_id',None)
-    spam_excluded=(message.chat.id,thread_id) in SPAM_EXCLUDED_THREADS
-    if alert_settings.get('antispam',True) and not spam_excluded:
-        check_identical_messages(message)
-        check_repeated_words(message)
-        check_mass_spam(message)
-        check_character_spam(message)
-        check_nonsense(message)
-        check_spaced_letters(message)
+    if alert_settings.get('antispam',True) and (message.chat.id,thread_id) not in SPAM_EXCLUDED_THREADS:
+        check_identical_messages(message);check_repeated_words(message);check_mass_spam(message);check_character_spam(message);check_nonsense(message);check_spaced_letters(message)
     check_family_insults(message)
     link_reason=suspicious_link(message)
-    if link_reason and alert_allowed(message,'suspicious_link'):
-        send_alert('ПОДОЗРИТЕЛЬНАЯ ССЫЛКА',message,link_reason,severity='medium')
+    if link_reason and alert_allowed(message,'suspicious_link'):send_alert('ПОДОЗРИТЕЛЬНАЯ ССЫЛКА',message,link_reason,severity='medium')
     try:check_offtopic(message)
     except Exception as e:print(f'Offtopic error: {e}')
-    if message.content_type in ('sticker','photo','document','animation'):
-        start_image_check(message)
+    if message.content_type in ('sticker','photo','document','animation'):start_image_check(message)
 
 def player_kb():
     keyboard=types.InlineKeyboardMarkup(row_width=2)
@@ -702,8 +606,7 @@ def admin_kb(uid):
     keyboard.add(types.InlineKeyboardButton('🛡 Правила админов',callback_data='a_adminrules'),types.InlineKeyboardButton('📒 Заметки',callback_data='a_notes_help'))
     keyboard.add(types.InlineKeyboardButton('💡 Идея от админа',callback_data='p_admin_idea'))
     if can_publish(uid):keyboard.add(types.InlineKeyboardButton('📢 Сообщение в группу',callback_data='pub_start'))
-    keyboard.add(types.InlineKeyboardButton('📚 Команды',callback_data='a_commands'))
-    keyboard.add(types.InlineKeyboardButton('📚 Google Документ',url=COMMANDS_DOC_URL))
+    keyboard.add(types.InlineKeyboardButton('📚 Команды',callback_data='a_commands'),types.InlineKeyboardButton('📚 Google Документ',url=COMMANDS_DOC_URL))
     return keyboard
 
 def staff_kb():
@@ -753,10 +656,8 @@ def publication_register_topic(message):
     title=message.chat.title or str(message.chat.id)
     topic_name='Основная тема' if thread_id==0 else f'Тема {thread_id}'
     publication_targets.setdefault(chat_id,{'title':title,'topics':{}})
-    publication_targets[chat_id]['title']=title
-    publication_targets[chat_id]['topics'][str(thread_id)]={'name':topic_name,'thread_id':thread_id}
-    save_data()
-    bot.reply_to(message,'✅ Группа и тема сохранены для публикации.\n'+f'Группа: {safe(title)}\n'+f'Тема: {safe(topic_name)}')
+    publication_targets[chat_id]['title']=title;publication_targets[chat_id]['topics'][str(thread_id)]={'name':topic_name,'thread_id':thread_id}
+    save_data();bot.reply_to(message,'✅ Группа и тема сохранены для публикации.\n'+f'Группа: {safe(title)}\n'+f'Тема: {safe(topic_name)}')
 
 @bot.message_handler(func=lambda m: (m.chat.type in ('group','supergroup') and m.text and m.text.strip().lower()=='добавить тему'))
 def add_publication_topic(message):publication_register_topic(message)
@@ -778,8 +679,7 @@ def start_publication(uid):
     if not publication_targets:return bot.send_message(uid,'📢 Пока нет зарегистрированных групп и тем.\n\nЧтобы добавить тему, откройте нужную группу и отправьте команду «добавить тему».')
     bot.send_message(uid,'📢 <b>ПУБЛИКАЦИЯ</b>\n\nВыберите группу:',parse_mode='HTML',reply_markup=publication_groups_keyboard())
 
-def cancel_publication(uid):
-    waiting_publish.pop(uid,None);pending_publications.pop(uid,None)
+def cancel_publication(uid):waiting_publish.pop(uid,None);pending_publications.pop(uid,None)
 
 def publication_receive(message):
     uid=message.from_user.id
@@ -798,8 +698,7 @@ def publication_receive(message):
 
 def show_home(uid):
     if full_access(uid):
-        role=get_role(uid)
-        icon='🖥️' if is_owner(uid) or is_tech(uid) else '👑' if is_chief(uid) else '🛡️' if uid in admins else '🔰'
+        role=get_role(uid);icon='🖥️' if is_owner(uid) or is_tech(uid) else '👑' if is_chief(uid) else '🛡️' if uid in admins else '🔰'
         text='⚙️ <b>ЦЕНТР УПРАВЛЕНИЯ</b>\n━━━━━━━━━━━━━━━━━━━━\n'+f'👤 {safe(display(uid))} | {icon} <b>{role}</b>\n'+f'📊 Уровень: <b>{level(uid)}/5</b>\n'+f'🕒 {now()}\n'+f'📊 Статус: {safe(server_status or "Не установлен")}\n'+'🟢 Бот: работает штатно\n'+'━━━━━━━━━━━━━━━━━━━━\n'+'Выберите нужный раздел:'
         bot.send_message(uid,text,parse_mode='HTML',reply_markup=admin_kb(uid))
     else:
@@ -882,7 +781,9 @@ def staff_level_commands(message):
     if command=='demote' and new_level>=old_level:return bot.reply_to(message,'❌ Новый уровень должен быть ниже.')
     success,result=change_staff_level(actor,target,new_level)
     if not success:return bot.reply_to(message,'⛔ '+result)
-    bot.reply_to(message,f'✅ <b>УРОВЕНЬ ИЗМЕНЁН</b>\n👤 {safe(display(target))}\n📊 Было: {old_level}/5\n📊 Стало: {new_level}/5\n🏷 Роль: {safe(get_role(target))}',parse_mode='HTML')@bot.message_handler(func=lambda m: (m.chat.type in ('group','supergroup') and m.text and re.match(r'^(ban|mute|kick|unban|unmute|warn|unwarn|warns)\b',m.text.strip(),re.I)))
+    bot.reply_to(message,f'✅ <b>УРОВЕНЬ ИЗМЕНЁН</b>\n👤 {safe(display(target))}\n📊 Было: {old_level}/5\n📊 Стало: {new_level}/5\n🏷 Роль: {safe(get_role(target))}',parse_mode='HTML')
+
+@bot.message_handler(func=lambda m: (m.chat.type in ('group','supergroup') and m.text and re.match(r'^(ban|mute|kick|unban|unmute|warn|unwarn|warns)\b',m.text.strip(),re.I)))
 def moderation_commands(message):
     if not can_mod(message.from_user.id):return
     if message.chat.id in test_chats:return
@@ -996,16 +897,12 @@ def notes_list(message):
 COMMANDS_TEXT='''📚 <b>КОМАНДЫ БОТА</b>\n━━━━━━━━━━━━━━━━━━━━\n\n💡 <b>ОБРАЩЕНИЯ</b>\n<code>идея</code> — отправить идею\n<code>жалоба</code> — отправить жалобу\n<code>вопрос</code> — задать вопрос\n<code>апелляция</code> — обжаловать наказание\n\n📜 <b>ОБЩИЕ</b>\n<code>админы</code> — список администрации\n<code>статус</code> — статус сервера\n<code>команды</code> — краткий список команд\n<code>отмена</code> — отменить текущее действие\n\n━━━━━━━━━━━━━━━━━━━━\nПолный список команд администрации находится в Google Документе.'''
 
 def commands_keyboard():
-    keyboard=types.InlineKeyboardMarkup()
-    keyboard.add(types.InlineKeyboardButton('📚 Посмотреть все команды',url=COMMANDS_DOC_URL))
-    return keyboard
+    keyboard=types.InlineKeyboardMarkup();keyboard.add(types.InlineKeyboardButton('📚 Посмотреть все команды',url=COMMANDS_DOC_URL));return keyboard
 
 REQUEST_NAMES={'idea':'💡 ИДЕЯ','admin_idea':'💡 ИДЕЯ ОТ АДМИНА','complaint':'📩 ЖАЛОБА','question':'❔ ВОПРОС'}
 
 def request_keyboard(request_id):
-    keyboard=types.InlineKeyboardMarkup(row_width=2)
-    keyboard.add(types.InlineKeyboardButton('✅ Принято',callback_data=f'req_done_{request_id}'),types.InlineKeyboardButton('❌ Отклонить',callback_data=f'req_reject_{request_id}'))
-    return keyboard
+    keyboard=types.InlineKeyboardMarkup(row_width=2);keyboard.add(types.InlineKeyboardButton('✅ Принято',callback_data=f'req_done_{request_id}'),types.InlineKeyboardButton('❌ Отклонить',callback_data=f'req_reject_{request_id}'));return keyboard
 
 def submit_player_request(message,category):
     uid=message.from_user.id
