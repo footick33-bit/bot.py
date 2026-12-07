@@ -157,8 +157,7 @@ def register(user):
     users[str(user.id)]={'name':user.full_name,'username':user.username,'seen':now()}
 def get_role(uid):
     if uid==OWNER_ID:return 'Техотдел'
-    roles={5:'Главный создатель',3:'Техотдел',2:'Администратор',1:'Модератор'}
-    return roles.get(level(uid),'Игрок')
+    return {5:'Главный создатель',3:'Техотдел',2:'Администратор',1:'Модератор'}.get(level(uid),'Игрок')
 def staff_ping(text):
     try:bot.send_message(get_notify_chat(),'🔔 <b>УВЕДОМЛЕНИЕ ПЕРСОНАЛУ</b>\n'+text,parse_mode='HTML',message_thread_id=get_notify_topic())
     except Exception as error:print('Staff notification error:',error)
@@ -310,7 +309,18 @@ def change_staff_level(actor,target,new_level):
     save_data()
     add_log('staff',f'{display(target)} ({target}): уровень {new_level}',actor)
     staff_ping(f'👥 Изменение персонала\n👤 {safe(display(target))} (<code>{target}</code>)\n📊 Новый уровень: {new_level}\n🛡 Инициатор: {safe(display(actor))}')
-    return True,'Роль успешно обновлена.'def alert_allowed(message,category):
+    return True,'Роль успешно обновлена.'
+
+def mute_user(chat_id,uid,seconds,reason):
+    try:
+        until=int(time.time()+seconds)
+        bot.restrict_chat_member(chat_id,uid,until_date=until,permissions=types.ChatPermissions(can_send_messages=False,can_send_audios=False,can_send_documents=False,can_send_photos=False,can_send_videos=False,can_send_video_notes=False,can_send_voice_notes=False,can_send_polls=False,can_send_other_messages=False,can_add_web_page_previews=False))
+        restrictions[str(uid)]={'until':until,'reason':reason,'actor':0,'kind':'mute'}
+        save_data()
+    except Exception as e:
+        print(f'Mute error: {e}')
+
+def alert_allowed(message,category):
     key=(message.chat.id,message.from_user.id,category)
     current=time.time()
     cooldown=int(alert_settings.get('repeat_cooldown',ALERT_REPEAT_SECONDS))
